@@ -597,11 +597,16 @@ The generated `JsonRead` is one loop over the object's members:
   declared order: a `switch` on the slot and one byte compare), else a `switch` on the name's length
   and byte compares within it. Never a hash alone (plan §4.6: DSL-JSON and DAW match on hashes).
 - **Each slot has a bit**: a member that comes again is `DuplicateName` (a typed field holds one value;
-  aliases count as the same member), unless `DuplicateNames` is FirstWins or LastWins; `[JsonRequired]`
+  aliases count as the same member), unless `DuplicateNames` is FirstWins or LastWins (the last object
+  is then read into a new one, not over the earlier); `[JsonRequired]`
   members missing at the end are `MissingValue`, located at the object. A member no field maps is
   skipped with `SkipValue` (so it is checked), or is `UnknownMember` in a Strict type.
 - **Values** go through `JsonBind`'s helpers. They return bool and keep their error in the reader
-  (`mBindError`), so the hot path carries no large `Result`. Kinds and ranges are strict: an integer
+  (`mBindError`), so the hot path carries no large `Result`. Generated code calls itself for nested
+  objects, so the frame counts too: an error leaves the member loop (`break _Members`) to one return,
+  and the helpers' own error paths are out of line. For a type of 38 fields that is 0.5 KB per level in
+  Release and 4.5 KB in Debug (6 and 21 KB with an error value per field). `MaxTypedDepth` (512) bounds
+  the depth, also for a node of a document without a limit. Kinds and ranges are strict: an integer
   field takes an integer token within its type's range (not `1.0` or `1e2`), a float parses the text
   as binary32 directly (not through a double, which would round twice), a double is never an infinity.
   `null` sets a reference or `T?` field to null and is `TypeMismatch` for the others.
