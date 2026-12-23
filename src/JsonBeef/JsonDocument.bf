@@ -162,8 +162,9 @@ public class JsonDocument
 	internal char8* mSource;
 	internal int mSourceLength;
 	internal uint32 mRoot;
-	/// The last read's MaxNodes (0: none), which patches keep to.
+	/// The last read's MaxNodes and MaxDepth (0: none), which patches keep to.
 	internal int mMaxNodes;
+	internal int mMaxDepth;
 	/// Changes on every Clear and Read, so handles from before can tell they are stale.
 	internal uint32 mGeneration;
 	/// Member indexes of large objects, by object ID.
@@ -228,6 +229,7 @@ public class JsonDocument
 		mSourceLength = 0;
 		mRoot = 0;
 		mMaxNodes = 0;
+		mMaxDepth = 0;
 		mSourceName.Clear();
 		mRanges.Clear();
 		mLineIndex.Clear();
@@ -454,6 +456,7 @@ public class JsonDocument
 		Clear();
 		mSourceName.Set(config.SourceName);
 		mMaxNodes = config.MaxNodes;
+		mMaxDepth = config.MaxDepth;
 		var readerConfig = config;
 		readerConfig.SourceName = mSourceName;
 		if (mReader == null)

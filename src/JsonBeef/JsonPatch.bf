@@ -28,7 +28,7 @@ public enum JsonPatchErrorKind : uint8
 	/// @brief test: the value at `path` is not equal to `value`.
 	TestFailed,
 	/// @brief The patch makes more new values than the MaxNodes the document was read with (a few `copy`
-	/// operations can double a document each time).
+	/// operations can double a document each time), or nests it deeper than its MaxDepth.
 	LimitExceeded
 }
 
@@ -67,7 +67,7 @@ public struct JsonPatchError
 		case .MoveIntoItself: output.Append("a value cannot move into itself");
 		case .RemoveRoot: output.Append("the whole document cannot be removed");
 		case .TestFailed: output.Append("the value is not equal");
-		case .LimitExceeded: output.Append("the patch makes more values than the document's MaxNodes");
+		case .LimitExceeded: output.Append("the patch makes more values, or nests them deeper, than the document's MaxNodes and MaxDepth allow");
 		}
 	}
 }
@@ -87,8 +87,8 @@ public static class JsonPatch
 	/// objects regardless of member order. A name used more than once in the target resolves to the
 	/// last member, as in lookups. Values are copied from the patch, which must belong to another
 	/// document. Applying keeps a copy of the node table for the rollback: the cost is linear in the
-	/// document's size. A document read with MaxNodes takes no more new values than that from one patch
-	/// (LimitExceeded).
+	/// document's size. The document keeps to the MaxDepth it was read with, and takes no more new values
+	/// from one patch than its MaxNodes (LimitExceeded).
 	/// @param target The document to change (an empty document has no value: only `add` at `""` applies).
 	/// @param patch The patch: an array of operation objects.
 	/// @return .Ok, or the first failing operation's error.
@@ -227,6 +227,7 @@ public static class JsonPatch
 		case "replace":
 			let node = Try!(Find(doc, pathText, index, "path"));
 			node.SetValue(value);
+			return CheckDepth(doc, node.mId, index);
 		case "test":
 			let node = Try!(Find(doc, pathText, index, "path"));
 			if (!node.ValueEquals(value))
@@ -301,7 +302,7 @@ public static class JsonPatch
 			if (doc.IsEmpty)
 				doc.CreateRoot();
 			doc.Adopt(doc.mRoot, copy);
-			return .Ok;
+			return CheckDepth(doc, doc.mRoot, index);
 		}
 		int tokenOffset = pointer.LastIndexOf('/');
 		let parent = Try!(Find(doc, pointer.Substring(0, tokenOffset), index, "path"));
@@ -314,7 +315,7 @@ public static class JsonPatch
 			if (existing.IsValid)
 			{
 				doc.Adopt(existing.mId, copy);
-				return .Ok;
+				return CheckDepth(doc, existing.mId, index);
 			}
 			ref JsonNodeRecord node = ref doc.mNodes[copy];
 			node.mName = doc.AddText(token);
@@ -335,7 +336,45 @@ public static class JsonPatch
 		default:
 			return .Err(.(.NotAContainer, index, "path", tokenOffset));
 		}
-		return .Ok;
+		return CheckDepth(doc, copy, index);
+	}
+
+	/// Whether the value just put at node `id` nests the document deeper than the MaxDepth it was read with:
+	/// the containers around it and the deepest chain of them in it. (The rollback takes it out.)
+	static Result<void, JsonPatchError> CheckDepth(JsonDocument doc, uint32 id, int index)
+	{
+		if (doc.mMaxDepth <= 0 || !doc.mNodes[id].IsContainer)
+			return .Ok;
+		int depth = 0;
+		for (uint32 at = id; at != 0; at = doc.mNodes[at].mParent)
+			depth++;
+		// The containers in the value, in document order; `depth` counts those from the root to `current`
+		uint32 current = id;
+		while (true)
+		{
+			if (depth > doc.mMaxDepth)
+				return .Err(.(.LimitExceeded, index, "path"));
+			uint32 next = ContainerFrom(doc, doc.mNodes[current].mFirstChild);
+			while (next == 0)
+			{
+				if (current == id)
+					return .Ok;
+				next = ContainerFrom(doc, doc.mNodes[current].mNext);
+				current = doc.mNodes[current].mParent;
+				depth--;
+			}
+			current = next;
+			depth++;
+		}
+	}
+
+	/// The first container among `node` and the siblings after it, or 0.
+	static uint32 ContainerFrom(JsonDocument doc, uint32 node)
+	{
+		uint32 at = node;
+		while (at != 0 && !doc.mNodes[at].IsContainer)
+			at = doc.mNodes[at].mNext;
+		return at;
 	}
 }
 

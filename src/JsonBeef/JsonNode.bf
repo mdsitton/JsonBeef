@@ -330,7 +330,8 @@ public struct JsonNode : IEquatable<JsonNode>
 	public static bool operator !=(JsonNode lhs, JsonNode rhs) => !lhs.Equals(rhs);
 }
 
-/// @brief The children of an array or object (an object's member values), in order.
+/// @brief The children of an array or object (an object's member values), in order. A loop over them may
+/// remove the current child or the one after it.
 public struct JsonNodeList : IEnumerable<JsonNode>
 {
 	JsonNode mParent;
@@ -348,11 +349,13 @@ public struct JsonNodeList : IEnumerable<JsonNode>
 	public struct Enumerator : IEnumerator<JsonNode>
 	{
 		JsonDocument mDocument;
+		uint32 mCurrent;
 		uint32 mNext;
 		uint32 mGeneration;
 
 		internal this(JsonNode parent)
 		{
+			mCurrent = 0;
 			mDocument = parent.mDocument;
 			mNext = parent.IsValid && parent.mDocument.mNodes[parent.mId].IsContainer ? parent.mDocument.mNodes[parent.mId].mFirstChild : 0;
 			mGeneration = mDocument != null ? mDocument.mGeneration : 0;
@@ -364,9 +367,17 @@ public struct JsonNodeList : IEnumerable<JsonNode>
 				return .Err;
 			if (mDocument.mGeneration != mGeneration)
 				Runtime.FatalError("JsonNodeList: the document was cleared or read again during the enumeration");
-			let node = JsonNode(mDocument, mNext);
+			// The loop removed the child that came next: go on after the current one, if that is still there
+			if (mDocument.mNodes[mNext].mFlags.HasFlag(.Removed))
+			{
+				bool currentStays = mCurrent != 0 && !mDocument.mNodes[mCurrent].mFlags.HasFlag(.Removed);
+				mNext = currentStays ? mDocument.mNodes[mCurrent].mNext : 0;
+				if (mNext == 0)
+					return .Err;
+			}
+			mCurrent = mNext;
 			mNext = mDocument.mNodes[mNext].mNext;
-			return node;
+			return JsonNode(mDocument, mCurrent);
 		}
 	}
 }

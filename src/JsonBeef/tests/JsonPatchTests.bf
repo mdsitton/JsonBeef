@@ -317,6 +317,35 @@ static class JsonPatchTests
 		Test.Assert(doc.Root.Count == 3);
 	}
 
+	/// Nor nest them deeper than it allowed: what is written must read back.
+	[Test]
+	public static void Apply_WithinMaxDepth()
+	{
+		var config = JsonReadConfig();
+		config.MaxDepth = 4;
+		void Check(StringView text, StringView patch, bool fits)
+		{
+			let doc = Doc(text, scope .(), config);
+			let before = Compact(doc, scope .());
+			let result = JsonPatch.Apply(doc, Doc(patch, scope .()).Root);
+			let written = Compact(doc, scope .());
+			if (fits)
+				Test.Assert(result case .Ok && scope JsonDocument().Read(written, config) case .Ok, written);
+			else
+				Test.Assert(result case .Err(let error) && error.mKind == .LimitExceeded && written == before, written);
+		}
+		Check("[[[1]]]", "[{\"op\": \"add\", \"path\": \"/0/0/0\", \"value\": [2]}]", true);
+		Check("[[[1]]]", "[{\"op\": \"add\", \"path\": \"/0/0/0\", \"value\": [2, [], 3]}]", false);
+		Check("[[[1]]]", "[{\"op\": \"replace\", \"path\": \"/0/0/0\", \"value\": {\"a\": 1, \"b\": {}}}]", false);
+		Check("[[[1]], 5]", "[{\"op\": \"copy\", \"from\": \"/0\", \"path\": \"/1\"}]", true);
+		Check("[[[1]], [[]]]", "[{\"op\": \"copy\", \"from\": \"/0\", \"path\": \"/1/0/-\"}]", false);
+		Check("{\"a\": [[1]], \"b\": [5]}", "[{\"op\": \"move\", \"from\": \"/a\", \"path\": \"/b/-\"}]", true);
+		Check("{\"a\": [[[]]], \"b\": [5]}", "[{\"op\": \"move\", \"from\": \"/a\", \"path\": \"/b/-\"}]", false);
+		Check("{\"a\": {\"b\": {}}}", "[{\"op\": \"add\", \"path\": \"/a/b/c\", \"value\": {\"x\": [1], \"y\": 2}}]", false);
+		Check("[1]", "[{\"op\": \"add\", \"path\": \"\", \"value\": [[1, [2]], [[[3]]], 4]}]", true);
+		Check("[1]", "[{\"op\": \"add\", \"path\": \"\", \"value\": [[1, [2]], [[[[]]]], 4]}]", false);
+	}
+
 	/// A few copies must not make more values than the document's read allowed.
 	[Test]
 	public static void Apply_WithinMaxNodes()

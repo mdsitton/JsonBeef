@@ -10,6 +10,29 @@ namespace JsonBeef.Tests;
 /// streams and files; JsonWriter: layouts, escaping options, misuse.
 static class JsonDocumentTests
 {
+	/// A loop over children may remove the current one or the next one, and goes on with the rest.
+	[Test]
+	public static void Children_RemovedInALoop()
+	{
+		for (int which < 3)
+		{
+			let doc = scope JsonDocument();
+			Test.Assert(doc.Read("[0, 1, 2, 3, 4, 5]") case .Ok);
+			let seen = scope String();
+			for (let item in doc.Root.Children)
+			{
+				item.AppendNumber(seen);
+				if (item.GetInt64() % 2 != 0)
+					continue;
+				if (which != 1)
+					item.Next.Remove();
+				if (which != 0)
+					item.Remove();
+			}
+			Test.Assert(seen == (which == 1 ? "012345" : which == 0 ? "024" : "0"), scope $"{which}: {seen}");
+		}
+	}
+
 	static void Read(JsonDocument doc, StringView text)
 	{
 		if (doc.Read(text) case .Err(let error))
