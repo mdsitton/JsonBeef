@@ -40,6 +40,12 @@ struct TestPoint2
 	public int32 y;
 }
 
+[JsonObject]
+class TestMaps
+{
+	public Dictionary<String, List<String>> lists ~ { if (_ != null) { for (let entry in _) { delete entry.key; if (entry.value != null) DeleteContainerAndItems!(entry.value); } delete _; } };
+}
+
 [JsonObject(Naming = .CamelCase)]
 class TestConfig
 {
@@ -392,6 +398,17 @@ static class JsonObjectTests
 		// The text must end after the value, and be JSON throughout (also in what no field maps)
 		ExpectError(JsonSerializer.Read("{\"id\": \"x\"} 1", scope TestConfig()), .InvalidStructure, "end of the input");
 		ExpectError(JsonSerializer.Read("{\"id\": \"x\", \"other\": [1,]}", scope TestConfig()), .InvalidStructure, "1:25:");
+	}
+
+	/// A repeated dictionary key whose earlier value was null has nothing to delete.
+	[Test]
+	public static void Read_DuplicateKeyAfterNull()
+	{
+		var last = JsonReadConfig();
+		last.DuplicateNames = .LastWins;
+		let maps = scope TestMaps();
+		ExpectOk(JsonSerializer.Read("{\"lists\": {\"k\": null, \"k\": [\"x\", \"y\"], \"j\": [\"a\"], \"j\": null}}", maps, last));
+		Test.Assert(maps.lists.Count == 2 && maps.lists["k"].Count == 2 && maps.lists["k"][1] == "y" && maps.lists["j"] == null);
 	}
 
 	[Test]

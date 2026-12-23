@@ -28,7 +28,9 @@ public static class JsonSerializer
 	/// @param config Read settings (dialect, limits, DuplicateNames: FirstWins or LastWins accept a
 	/// repeated member, otherwise it is an error).
 	/// @param allocator Where created Strings, objects and Lists come from (for example a
-	/// `scope BumpAllocator`), or null for the heap, when the object owns them.
+	/// `scope BumpAllocator`), or null for the heap, when the object owns them. Types read with an
+	/// allocator, `target`'s and those under it, declare their fields without `~ delete _`: what the
+	/// read creates belongs to the allocator, and a destructor would free it again (heap corruption).
 	/// @return .Ok, or the first error.
 	public static Result<void, JsonParseError> Read<T>(StringView text, T target, JsonReadConfig config = .(), ITypedAllocator allocator = null) where T : class, IJsonSerializable
 	{

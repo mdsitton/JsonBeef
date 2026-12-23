@@ -140,7 +140,8 @@ public interface IJsonSerializable
 	/// first token: the document's value), reading through its last token.
 	/// @param reader The reader.
 	/// @param allocator Where the objects the read creates (Strings, nested objects, Lists) come from,
-	/// for example a `scope BumpAllocator`; null for the heap, and then this object owns them.
+	/// for example a `scope BumpAllocator`; null for the heap, and then this object owns them. With an
+	/// allocator the types read declare their fields without `~ delete _` (see JsonSerializer.Read).
 	/// @return .Ok, or the first error, located in the input, with the path of the value in error.
 	Result<void, JsonParseError> JsonRead(JsonReader reader, ITypedAllocator allocator = null) mut;
 

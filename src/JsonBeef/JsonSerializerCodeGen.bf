@@ -651,7 +651,7 @@ public static class JsonSerializerCodeGen
 		code.AppendF("{0}\t\tcontinue;\n{0}\tcase .Read:\n", body);
 		if (ownsValues)
 		{
-			code.AppendF("{0}\t\tif (_alloc == null)\n{0}\t\t{{\n", body);
+			code.AppendF("{0}\t\tif (_alloc == null && *{1} != null)\n{0}\t\t{{\n", body, valuePtr);
 			Ownership.EmitDelete(code, scope $"{body}\t\t\t", spec.mItem, scope $"(*{valuePtr})");
 			code.AppendF("{0}\t\t}}\n", body);
 		}
