@@ -308,7 +308,8 @@ public class JsonDocument
 	// Reading
 
 	/// @brief Replace the document's content with the JSON text in `text`, using ReadConfig.
-	/// @param text The document (UTF-8; a leading BOM is skipped).
+	/// @param text The document (UTF-8; a leading BOM is skipped). Not a view of this document's own text
+	/// (a string value of it), which reading releases first: copy that.
 	/// @return .Ok, or the first error; the document is then empty.
 	public Result<void, JsonParseError> Read(StringView text)
 	{
@@ -317,7 +318,8 @@ public class JsonDocument
 
 	/// @brief Replace the document's content with the JSON text in `text`. The document copies it once;
 	/// strings without escapes are views of the copy.
-	/// @param text The document (UTF-8).
+	/// @param text The document (UTF-8). Not a view of this document's own text (a string value of it),
+	/// which reading releases first: copy that.
 	/// @param config The dialect, limits, duplicate-name policy and source name.
 	/// @return .Ok, or the first error; the document is then empty.
 	public Result<void, JsonParseError> Read(StringView text, JsonReadConfig config)

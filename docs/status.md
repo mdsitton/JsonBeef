@@ -1,7 +1,7 @@
 # JsonBeef status
 
 Last reviewed: 2026-12-23 (an audit of the five format repositories: what it found and is not fixed yet
-is under Open items, A8; phases 1–7 done, the first timed benchmark run of 2026-10-02 is in).
+is under Open items, A8 and A10; phases 1–7 done, the first timed benchmark run of 2026-10-02 is in).
 
 ## Verification baseline
 
@@ -127,6 +127,7 @@ text): only twitter, citm_catalog and canada are in those tracks.
 | ID | Item | Size |
 |----|------|------|
 | A8 | *Audit 2026-12-23, reproduced.* A List, Dictionary or `T?` of structs that hold Strings drops them unfreed when it is read again: a generated `JsonRelease` for structs, as the siblings have (`ValueSpec.mRelease`, in FormatCore after 0.1.6) | S |
+| A10 | JSON5 hexadecimal numbers beyond 64 bits convert to decimal in quadratic time as they are read (80,000 digits 0.2 s, 640,000 10 s), and only `MaxTokenBytes` bounds a number's length: a limit of their own (the author's choice, KdlBeef's A7 is the same), or a faster conversion in FormatCore's `BigDecimal` | S |
 | P6Q | The on-demand query on canada is no faster than the full streaming pass (385 MB/s against 361): to skip each pair's latitude the harness must call `Next` (which tokenizes and classifies the number) before `SkipValue`, since the reader has no call that skips the rest of the current array or object. A `SkipRest()` on the fast skip loop (validating as SkipValue does) would let it skip without tokenizing; it is new public API, so it waits for the author. (twitter's query, 824 → 941 MB/s after the string-skip work, now gains 1.1× over its streaming pass; its cost is the ~40 member names per user it reads token by token, and whitespace) | M |
 | P3S | The stream event pass costs 1.3–1.5× the memory one in instructions (XmlBeef got its to 1.1–1.3×): the reader's `Grow` checks in scans | S |
 | P6T | The typed track is 7th–8th (twitter 545 MB/s against glaze's 911 and go-json's 689; citm_catalog 731 against glaze's 2,104), the furthest JsonBeef is from the front. Measured after the whitespace work: the binding costs about a third over the streaming pass on the same token reader (instructions per byte: twitter 19.6 typed against 14.4 events, citm_catalog 18.6 against 13.1, canada 61.1 against 44.2), so the token reader is not the whole story (making it faster moved the streaming column 4–7% but typed only 1–4%). The binding's cost is spread over every value: each `Next` result checked, `TokenType` read through `JsonReader`'s memory/stream branch, member names matched (User's 40 fields), and allocation (a String per string field; on canada a `List<double>` per coordinate pair, about 5%). The structural fix would be generated code that reads from the memory core directly, without `JsonReader`'s per-call dispatch: a larger change to the generator | M |
