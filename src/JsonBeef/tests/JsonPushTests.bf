@@ -67,6 +67,111 @@ static class JsonPushTests
 		return trace;
 	}
 
+	/// Every token and error of a collect-errors read, `!Kind line:column` for an error.
+	static void CollectTrace(StringView text, int chunk, JsonReadConfig config, String trace)
+	{
+		let push = scope JsonPushReader(config);
+		let memory = scope JsonReader(text, config);
+		int fed = 0;
+		int steps = 0;
+		while (true)
+		{
+			Test.Assert(++steps < 100000);
+			let result = chunk > 0 ? push.Next() : memory.Next();
+			if (result case .Err(let error))
+			{
+				trace.AppendF(" !{} {}:{}", error.mKind, error.mLine, error.mColumn);
+				if (chunk > 0 ? push.IsStopped : memory.IsStopped)
+					return;
+				continue;
+			}
+			switch (result.Get())
+			{
+			case .None:
+				if (fed < text.Length)
+				{
+					int count = Math.Min(chunk, text.Length - fed);
+					push.Feed(text.Substring(fed, count));
+					fed += count;
+				}
+				else
+					push.Finish();
+			case .EndOfDocument: return;
+			case .StartObject: trace.Append(" {");
+			case .EndObject: trace.Append(" }");
+			case .StartArray: trace.Append(" [");
+			case .EndArray: trace.Append(" ]");
+			case .PropertyName: trace.AppendF(" {}:", chunk > 0 ? push.StringValue : memory.StringValue);
+			case .String: trace.AppendF(" \"{}\"", chunk > 0 ? push.StringValue : memory.StringValue);
+			default: trace.AppendF(" {}", chunk > 0 ? push.RawValue : memory.RawValue);
+			}
+		}
+	}
+
+	/// With CollectErrors a push read recovers as a memory read does, whatever has been fed by then.
+	[Test]
+	public static void CollectErrors_SameAsMemory()
+	{
+		StringView[?] texts = .(
+			"[1, @, 2, {\"a\": 3}, 4]",
+			"{\"a\" 1, \"b\": @, \"c\": [1 2], \"d\": tru, \"e\": {\"x\": 1]}, \"f\": 5}",
+			"{\"a\\q\": [1, {\"b\": \"]\"}], \"c\": \"bad \\x escape, more\", \"d\": 1}",
+			"[\"not closed\n, 2, \"ok\"]",
+			"{\"a\": 1,, \"b\": 2,}\r\n",
+			"[1, 2}} , 3] junk",
+			"@@ [1]",
+			"[1, {\"a\": [2, ",
+			"[1,\r\n@,\r\n\r\n@@]\r\n");
+		for (let dialect in JsonDialect[](.Json, .Json5))
+		{
+			for (let text in texts)
+			{
+				var config = JsonReadConfig();
+				config.Dialect = dialect;
+				config.CollectErrors = true;
+				let expected = scope String();
+				CollectTrace(text, 0, config, expected);
+				for (int chunk in 1...7)
+				{
+					let got = scope String();
+					CollectTrace(text, chunk, config, got);
+					Test.Assert(got == expected, scope $"`{text}` ({dialect}) fed {chunk} at a time: `{got}`, from memory `{expected}`");
+				}
+			}
+		}
+	}
+
+	/// Lines count the same when a CRLF is split between two Feeds.
+	[Test]
+	public static void ErrorLines_SplitLineBreaks()
+	{
+		StringView[?] texts = .("[1,\r\n2,\r\n3,\r\n  @]", "{\"a\": 1,\r\n\r\n\"b\" 2}", "[\r\r\n\r\n tru]", "[1,\r\n\"x\ty\"]");
+		for (let text in texts)
+		{
+			let expected = MemoryTrace(text, scope .());
+			for (int chunk in 1...8)
+			{
+				let got = PushTrace(text, chunk, scope .());
+				Test.Assert(got == expected, scope $"`{text}` fed {chunk} at a time: `{got}`, from memory `{expected}`");
+			}
+		}
+	}
+
+	/// A JSON5 string in single quotes is given as soon as it is whole: it waits for its own quote.
+	[Test]
+	public static void SingleQuotedStrings_DoNotWaitForADoubleQuote()
+	{
+		let reader = scope JsonPushReader(.Json5);
+		reader.Feed("['it ");
+		Test.Assert(reader.Next() case .Ok(.StartArray));
+		Test.Assert(reader.Next() case .Ok(.None));
+		reader.Feed("is \"in\"");
+		Test.Assert(reader.Next() case .Ok(.None));
+		reader.Feed("', 1, ");
+		Test.Assert(reader.Next() case .Ok(.String) && reader.StringValue == "it is \"in\"");
+		Test.Assert(reader.Next() case .Ok(.Number));
+	}
+
 	[Test]
 	public static void EveryChunkSize()
 	{

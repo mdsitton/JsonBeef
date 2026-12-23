@@ -192,7 +192,8 @@ internal struct JsonPushCursor : IInputCursor
 /// more), feed again, and call Finish at the end of the input. A token is reported only once all of it
 /// has been fed, so the tokens, values and errors are exactly those of reading the whole input at once
 /// (a number at the end of what was fed may go on: it waits for more, or for Finish). Memory holds
-/// what has been fed and not read yet.
+/// what has been fed and not read yet. With CollectErrors an error is returned as soon as it is found,
+/// and what it makes the reader skip must be fed too before the next token (MaxTokenBytes bounds it).
 ///
 /// ```
 /// let reader = scope JsonPushReader();
@@ -277,14 +278,15 @@ public class JsonPushReader
 	/// @return The token; None when more input is needed first (Feed, or Finish); or the read's error.
 	public Result<JsonToken, JsonParseError> Next()
 	{
-		// Cut off inside a string: read it again only once a `"` has come (or the input is finished),
+		// Cut off inside a string: read it again only once its quote has come (or the input is finished),
 		// so that a long string fed a byte at a time is not scanned again for every byte
 		// (Unless the string is already past MaxTokenBytes: reading it again reports that)
 		if (mWaitForQuote && !mState.mFinished && !(mState.mMaxTokenBytes > 0 && mState.End - mCore.KeepFrom > mState.mMaxTokenBytes))
 		{
 			let bytes = mState.mBuffer;
 			int i = mScanFrom - mState.mBase;
-			while (i < bytes.Count && bytes[i] != '"')
+			uint8 quote = (uint8)mCore.mStringQuote;
+			while (i < bytes.Count && bytes[i] != quote)
 				i++;
 			if (i >= bytes.Count)
 			{
@@ -293,11 +295,15 @@ public class JsonPushReader
 			}
 			mWaitForQuote = false;
 		}
+		let located = mState.mLocated;
 		switch (mCore.NextTokenPush(let starved))
 		{
 		case .Ok(let token):
 			if (starved)
 			{
+				// (An error located at the end of what was fed is taken back with its token: the lines counted
+				// for it may have split a CRLF)
+				mState.mLocated = located;
 				mWaitForQuote = mCore.mStarvedInString;
 				mScanFrom = mState.End;
 			}
@@ -307,7 +313,7 @@ public class JsonPushReader
 		}
 	}
 
-	/// The last token was cut off inside a string; the bytes from mScanFrom (absolute) have no `"` yet.
+	/// The last token was cut off inside a string; the bytes from mScanFrom (absolute) have no quote yet.
 	bool mWaitForQuote;
 	int mScanFrom;
 

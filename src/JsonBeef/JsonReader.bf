@@ -43,9 +43,8 @@ public enum JsonToken : uint8
 /// The input is UTF-8 text in memory, or a Stream read through a buffer (memory stays bounded by the
 /// buffer and the longest token). Everything is validated as it is read: UTF-8, the grammar, escapes,
 /// surrogate pairs, number syntax; nesting is limited by `JsonReadConfig.MaxDepth` and costs no stack.
-/// The first error ends the read: `Next` returns it again on every later call. An in-memory input is
-/// checked for encoding errors before the first token; a stream as it is read (a document that fits
-/// its first buffer reports the same first error as from memory).
+/// The first error ends the read: `Next` returns it again on every later call. Errors come in document
+/// order, encoding errors too, so tokens may come before one further on.
 ///
 /// ```
 /// let reader = scope JsonReader(text);

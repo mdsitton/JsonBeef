@@ -1357,6 +1357,21 @@ static class JsonEdgeCaseTests
 
 	// Sequences (JsonSequenceReader)
 
+	/// A record longer than MaxTokenBytes is over a limit, not a failure of the stream.
+	[Test]
+	public static void Sequence_RecordTooLong()
+	{
+		let text = scope String("1\n[")..Append('1', 200)..Append("]\n3\n");
+		var config = JsonReadConfig();
+		config.MaxTokenBytes = 100;
+		config.StreamBufferBytes = 16;
+		let reader = scope JsonSequenceReader(.Lines);
+		reader.Reset(scope JsonTestStream(text, 16), config);
+		Test.Assert(reader.Next() case .Ok(true));
+		Test.Assert(reader.Next() case .Err(let error) && error.mKind == .ResourceLimitExceeded);
+		Test.Assert(reader.Next() case .Ok(false));
+	}
+
 	/// The values of a sequence as compact JSON, one per line, and each error as `!N:line:column`
 	/// (N the record), from memory and through 1-byte stream reads (which must agree).
 	static String Sequence(StringView text, JsonSequenceMode mode, String output, bool skipEmpty = false)

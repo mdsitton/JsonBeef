@@ -64,6 +64,8 @@ public class JsonSequenceReader
 	List<char8> mPending = new .() ~ delete _;
 	bool mStreamDone;
 	bool mStreamFailed;
+	/// ... because a record was longer than MaxTokenBytes
+	bool mRecordTooLong;
 	/// The next record's search position: in mText, or in mPending
 	int mPos;
 	/// The absolute offset of mPending[0] (streams), and the 1-based line at mPos
@@ -107,7 +109,8 @@ public class JsonSequenceReader
 	/// @brief Start reading `text` (which must outlive the reading) from the beginning.
 	/// @param text The sequence (UTF-8).
 	/// @param config The dialect, limits and source name for every value. A byte order mark is
-	/// skipped at the start of the input only (AllowBom).
+	/// skipped at the start of the input only (AllowBom); before a RecordSeparated input's first
+	/// separator it is a record of its own, and an error.
 	public void Reset(StringView text, JsonReadConfig config = .())
 	{
 		Start(config);
@@ -144,6 +147,7 @@ public class JsonSequenceReader
 		mPending.Clear();
 		mStreamDone = false;
 		mStreamFailed = false;
+		mRecordTooLong = false;
 		mPos = 0;
 		mBase = 0;
 		mLine = 1;
@@ -307,7 +311,9 @@ public class JsonSequenceReader
 			{
 				if (mStreamFailed)
 				{
-					var error = JsonParseError(.IoError, "Reading the input failed", 0, 0, start, 0);
+					var error = mRecordTooLong ?
+						JsonParseError(.ResourceLimitExceeded, scope $"A record is longer than MaxTokenBytes ({mConfig.MaxTokenBytes})", 0, 0, start, 0) :
+						JsonParseError(.IoError, "Reading the input failed", 0, 0, start, 0);
 					if (!mSourceName.IsEmpty)
 						error.SetSource(mSourceName);
 					mStopped = true;
@@ -447,6 +453,7 @@ public class JsonSequenceReader
 		{
 			mStreamDone = true;
 			mStreamFailed = true;
+			mRecordTooLong = true;
 			return false;
 		}
 		char8[16384] buffer = ?;

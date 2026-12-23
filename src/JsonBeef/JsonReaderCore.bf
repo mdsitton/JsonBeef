@@ -115,6 +115,11 @@ internal class JsonReaderCore<TCursor> where TCursor : IInputCursor
 	/// error inside one is resynchronized at its closing quote.
 	int mStringStart;
 	bool mStringIsName;
+	/// The quote it ends with: `"`, or in JSON5 the one it started with.
+	internal char8 mStringQuote = '"';
+	/// Push input: the last error's recovery is still to be done (or done again, when it needed more than
+	/// had been fed).
+	bool mRecoverNext;
 	/// End tokens still to report for containers recovery closes (State.Closing).
 	int mPendingCloses;
 	/// The input ended at an error: every open container gets its End token, then EndOfDocument.
@@ -173,6 +178,8 @@ internal class JsonReaderCore<TCursor> where TCursor : IInputCursor
 		mLastErrorOffset = -1;
 		mStringStart = -1;
 		mStringIsName = false;
+		mStringQuote = '"';
+		mRecoverNext = false;
 		mPendingCloses = 0;
 		mClosingAtEnd = false;
 	}
@@ -202,43 +209,92 @@ internal class JsonReaderCore<TCursor> where TCursor : IInputCursor
 		starved = false;
 		if (mState == .Failed)
 			return .Err(.());
-		// Everything a token can change before it turns out to be cut off
-		int pos = mPos;
-		State state = mState;
-		int depth = mDepth;
-		int stringStart = mStringStart;
-		bool stringIsName = mStringIsName;
-		int pendingCloses = mPendingCloses;
-		bool closingAtEnd = mClosingAtEnd;
-		int lastErrorOffset = mLastErrorOffset;
+		// The recovery from the last error first, which like a token needs all of what it skips
+		if (mRecoverNext)
+		{
+			let before = TokenStart();
+			mCursor.TakeStarved();
+			Recover();
+			if (mCursor.TakeStarved())
+			{
+				mStarvedInString = false;
+				TakeBack(before);
+				starved = true;
+				return .Ok(.None);
+			}
+			mRecoverNext = false;
+		}
+		let before = TokenStart();
 		mCursor.TakeStarved();
 		let result = ReadNext();
 		if (mCursor.TakeStarved())
 		{
-			// (Cut off inside a string: only a `"` fed later can end it)
+			// (Cut off inside a string: only its quote, fed later, can end it)
 			mStarvedInString = mStringStart >= 0;
-			// No token: the previous one's values may be gone (its decoded text, its number's parts)
-			mPos = pos;
-			mState = state;
-			mDepth = depth;
-			mToken = .None;
-			mTokenStart = pos;
-			mTokenEnd = pos;
-			mValue = default;
-			mRaw = default;
-			mEscaped = false;
-			mStringStart = stringStart;
-			mStringIsName = stringIsName;
-			mPendingCloses = pendingCloses;
-			mClosingAtEnd = closingAtEnd;
-			mLastErrorOffset = lastErrorOffset;
-			mInputFailed = false;
+			TakeBack(before);
 			starved = true;
 			return .Ok(.None);
 		}
 		if (result case .Err)
-			AfterError();
+		{
+			if (StopsAtError())
+				mState = .Failed;
+			else
+			{
+				// Recovered from by the next call, when more may have been fed: from the error on is kept
+				mRecoverNext = true;
+				mPos = Math.Clamp((int)mError.mOffset, mBase, mPos);
+			}
+		}
 		return result;
+	}
+
+	/// Everything a token (or a recovery) can change before it turns out to be cut off.
+	struct Before
+	{
+		public int mPos;
+		public State mState;
+		public int mDepth;
+		public int mStringStart;
+		public bool mStringIsName;
+		public int mPendingCloses;
+		public bool mClosingAtEnd;
+		public int mLastErrorOffset;
+	}
+
+	Before TokenStart()
+	{
+		Before before;
+		before.mPos = mPos;
+		before.mState = mState;
+		before.mDepth = mDepth;
+		before.mStringStart = mStringStart;
+		before.mStringIsName = mStringIsName;
+		before.mPendingCloses = mPendingCloses;
+		before.mClosingAtEnd = mClosingAtEnd;
+		before.mLastErrorOffset = mLastErrorOffset;
+		return before;
+	}
+
+	/// Goes back to `before`, with no token: the previous one's values may be gone (its decoded text, its
+	/// number's parts).
+	void TakeBack(Before before)
+	{
+		mPos = before.mPos;
+		mState = before.mState;
+		mDepth = before.mDepth;
+		mToken = .None;
+		mTokenStart = before.mPos;
+		mTokenEnd = before.mPos;
+		mValue = default;
+		mRaw = default;
+		mEscaped = false;
+		mStringStart = before.mStringStart;
+		mStringIsName = before.mStringIsName;
+		mPendingCloses = before.mPendingCloses;
+		mClosingAtEnd = before.mClosingAtEnd;
+		mLastErrorOffset = before.mLastErrorOffset;
+		mInputFailed = false;
 	}
 
 	/// Push input: the last NextTokenPush ran out inside a string.
@@ -1762,14 +1818,18 @@ internal class JsonReaderCore<TCursor> where TCursor : IInputCursor
 	/// moves on: an error at or before the last one's offset resynchronizes a byte further.
 	void AfterError()
 	{
+		if (StopsAtError())
+			mState = .Failed;
+		else
+			Recover();
+	}
+
+	/// Whether the read ends at the error just made (which is counted).
+	bool StopsAtError()
+	{
 		bool fatal = mInputFailed || mState == .Start || mError.mKind == .ResourceLimitExceeded ||
 			mError.mKind == .IoError || mError.mKind == .UnsupportedEncoding;
-		if (!mConfig.CollectErrors || fatal || (mConfig.MaxErrors > 0 && ++mErrorCount >= mConfig.MaxErrors))
-		{
-			mState = .Failed;
-			return;
-		}
-		Recover();
+		return !mConfig.CollectErrors || fatal || (mConfig.MaxErrors > 0 && ++mErrorCount >= mConfig.MaxErrors);
 	}
 
 	void Recover()
@@ -1785,7 +1845,7 @@ internal class JsonReaderCore<TCursor> where TCursor : IInputCursor
 			// there); a broken name takes its member with it
 			bool isName = mStringIsName;
 			mStringStart = -1;
-			mPos = SkipStringBody(mPos);
+			mPos = SkipStringBody(mPos, mStringQuote);
 			if (isName)
 				SkipMemberRest();
 			else
@@ -1854,7 +1914,7 @@ internal class JsonReaderCore<TCursor> where TCursor : IInputCursor
 			}
 			else if (c == ']' || c == '}')
 				CloseTo(c);
-			else if (InObject ? c == '"' : CanStartValue(c))
+			else if (InObject ? IsQuote(c) : CanStartValue(c))
 			{
 				// A missing comma
 				mState = InObject ? .Name : .Value;
@@ -1920,12 +1980,16 @@ internal class JsonReaderCore<TCursor> where TCursor : IInputCursor
 	}
 
 	/// Whether `c` can start a value.
-	static bool CanStartValue(char8 c)
+	bool CanStartValue(char8 c)
 	{
-		return c == '"' || c == '-' || JsonChar.IsDigit(c) || c == '[' || c == '{' || c == 't' || c == 'f' || c == 'n';
+		return IsQuote(c) || c == '-' || JsonChar.IsDigit(c) || c == '[' || c == '{' || c == 't' || c == 'f' || c == 'n';
 	}
 
-	/// Past a run of anything but whitespace, `"` and structural characters (a broken literal or number,
+	/// Whether `c` starts a string.
+	[Inline]
+	bool IsQuote(char8 c) => c == '"' || (mJson5 && c == '\'');
+
+	/// Past a run of anything but whitespace, quotes and structural characters (a broken literal or number,
 	/// garbage), at least one byte.
 	int SkipTokenRun(int p)
 	{
@@ -1933,16 +1997,16 @@ internal class JsonReaderCore<TCursor> where TCursor : IInputCursor
 		while (Avail(q))
 		{
 			char8 c = mData[q];
-			if (JsonChar.IsSpace(c) || c == ',' || c == ':' || c == '[' || c == ']' || c == '{' || c == '}' || c == '"')
+			if (JsonChar.IsSpace(c) || c == ',' || c == ':' || c == '[' || c == ']' || c == '{' || c == '}' || IsQuote(c))
 				break;
 			q++;
 		}
 		return q > p ? q : Math.Min(p + 1, Avail(p) ? p + 1 : p);
 	}
 
-	/// From inside a string, past its closing quote; a raw line break or the end of the input ends it
+	/// From inside a string, past its closing `quote`; a raw line break or the end of the input ends it
 	/// there (a string not closed on its line).
-	int SkipStringBody(int p)
+	int SkipStringBody(int p, char8 quote)
 	{
 		var p;
 		while (Avail(p))
@@ -1950,7 +2014,7 @@ internal class JsonReaderCore<TCursor> where TCursor : IInputCursor
 			char8 c = mData[p];
 			if (c == '\\')
 				p += 2;
-			else if (c == '"')
+			else if (c == quote)
 				return p + 1;
 			else if (c == '\n' || c == '\r')
 				return p;
@@ -1966,8 +2030,8 @@ internal class JsonReaderCore<TCursor> where TCursor : IInputCursor
 		if (!Avail(p))
 			return p;
 		char8 c = mData[p];
-		if (c == '"')
-			return SkipStringBody(p + 1);
+		if (IsQuote(c))
+			return SkipStringBody(p + 1, c);
 		if (c != '[' && c != '{')
 			return SkipTokenRun(p);
 		int depth = 0;
@@ -1975,9 +2039,9 @@ internal class JsonReaderCore<TCursor> where TCursor : IInputCursor
 		while (Avail(p))
 		{
 			c = mData[p];
-			if (c == '"')
+			if (IsQuote(c))
 			{
-				p = SkipStringBody(p + 1);
+				p = SkipStringBody(p + 1, c);
 				continue;
 			}
 			if (c == '[' || c == '{')

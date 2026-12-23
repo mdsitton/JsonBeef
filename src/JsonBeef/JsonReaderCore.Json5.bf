@@ -54,6 +54,7 @@ extension JsonReaderCore<TCursor> where TCursor : IInputCursor
 		mStringStart = start;
 		mStringIsName = isName;
 		char8 quote = mData[start];
+		mStringQuote = quote;
 		int p = start + 1;
 		bool decode = false;
 		// The plain run: to the closing quote, a backslash, a line break or an ill-formed sequence
