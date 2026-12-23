@@ -155,6 +155,8 @@ extension JsonSerializerCodeGen
 			spec.mKeyKind = TypeShapes.KeyKind(spec.mKeyType);
 			if (spec.mKeyKind == .Unsupported)
 				Fail(ownerName, fieldName, scope $"dictionary keys must be String, integers or enums (JSON member names are text), not {spec.mKeyType.GetFullName(.. scope .())}");
+			if (spec.mKeyKind == .Enum)
+				EnumEmit.CheckNames("[JsonObject]", ownerName, fieldName, spec.mKeyType, attribute.Naming);
 			spec.mItem = Spec(item, useConverter, attribute, ownerName, fieldName);
 			return spec;
 		}
@@ -178,6 +180,9 @@ extension JsonSerializerCodeGen
 		case .Unsupported:
 			let typeName = type.GetFullName(.. scope .());
 			Fail(ownerName, fieldName, scope $"JSON serialization does not support fields of type {typeName}. Supported: bool, integers, float, double, String, enums, [JsonObject] types, T? of those, Lists and Dictionaries (String, integer or enum keys) of any of these; also types with a converter ([JsonConverter] registration or [JsonUseConverter] on the field). Mark the field [JsonIgnore] to leave it out.");
+		case .Enum:
+			if (!spec.mEnumNumbers)
+				EnumEmit.CheckNames("[JsonObject]", ownerName, fieldName, type, attribute.Naming);
 		case .Object:
 			if (!type.IsValueType)
 			{

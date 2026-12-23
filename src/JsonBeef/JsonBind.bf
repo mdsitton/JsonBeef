@@ -45,6 +45,58 @@ public static class JsonBind
 		return reader.mBindError;
 	}
 
+	/// @brief The result of a generated JsonRead that failed: the reader's kept error.
+	/// @param reader The reader.
+	/// @return .Err with it.
+	public static Result<void, JsonParseError> Fail(JsonReader reader)
+	{
+		return .Err(reader.mBindError);
+	}
+
+	/// @brief Keep `error` as the reader's (for Fail).
+	/// @param reader The reader.
+	/// @param error The error.
+	/// @return The reader.
+	public static JsonReader Keep(JsonReader reader, JsonParseError error)
+	{
+		reader.mBindError = error;
+		return reader;
+	}
+
+	/// @brief Whether reading a nested object, or a converter, failed; its error is then the reader's.
+	/// @param reader The reader.
+	/// @param result What it returned.
+	/// @return Whether it is an error.
+	public static bool Failed(JsonReader reader, Result<void, JsonParseError> result)
+	{
+		if (result case .Err(let error))
+		{
+			reader.mBindError = error;
+			return true;
+		}
+		return false;
+	}
+
+	/// @brief Put `/name` in front of the path of the reader's error (see AtMember).
+	/// @param reader The reader.
+	/// @param name The member's name.
+	/// @return The reader.
+	public static JsonReader InMember(JsonReader reader, StringView name)
+	{
+		reader.mBindError = AtMember(reader.mBindError, name);
+		return reader;
+	}
+
+	/// @brief Put `/index` in front of the path of the reader's error.
+	/// @param reader The reader.
+	/// @param index The array index.
+	/// @return The reader.
+	public static JsonReader InIndex(JsonReader reader, int index)
+	{
+		reader.mBindError = AtIndex(reader.mBindError, index);
+		return reader;
+	}
+
 	/// @brief A TypeMismatch error at the current token: "Expected `expected`, found …".
 	/// @param reader The reader.
 	/// @param expected What the field needs: "an integer", "an array [x, y]".
@@ -207,15 +259,22 @@ public static class JsonBind
 	// Structure
 
 	/// @brief Before an object's members: true at its StartObject (reading the first token, or a member's
-	/// value after its name, first), else a mismatch.
+	/// value after its name, first), else a mismatch, or an object deeper than MaxTypedDepth.
 	/// @param reader The reader.
-	/// @return Whether it is an object (else the error is kept).
+	/// @return Whether it is an object to read (else the error is kept).
 	[Inline]
 	public static bool BeginObject(JsonReader reader)
 	{
-		if (reader.TokenType == .StartObject)
-			return true;
-		return BeginSlow(reader, .StartObject, "an object");
+		if (reader.TokenType != .StartObject && !BeginSlow(reader, .StartObject, "an object"))
+			return false;
+		return reader.CurrentDepth <= reader.mMaxTypedDepth || TooDeep(reader);
+	}
+
+	[NoInline]
+	static bool TooDeep(JsonReader reader)
+	{
+		reader.mBindError = At(reader, .ResourceLimitExceeded, scope $"The nesting depth exceeds MaxTypedDepth ({reader.mMaxTypedDepth})");
+		return false;
 	}
 
 	/// @brief Before an array's elements, as BeginObject.
@@ -253,14 +312,9 @@ public static class JsonBind
 	[Inline]
 	public static JsonStep NextMember(JsonReader reader)
 	{
-		switch (reader.Next())
-		{
-		case .Ok(let token):
-			return token == .PropertyName ? .Item : .End;
-		case .Err(let error):
-			reader.mBindError = error;
+		if (!reader.NextKept(let token))
 			return .Error;
-		}
+		return token == .PropertyName ? .Item : .End;
 	}
 
 	/// @brief In an array: the next element's first token, or its end.
@@ -269,14 +323,9 @@ public static class JsonBind
 	[Inline]
 	public static JsonStep NextElement(JsonReader reader)
 	{
-		switch (reader.Next())
-		{
-		case .Ok(let token):
-			return token == .EndArray ? .End : .Item;
-		case .Err(let error):
-			reader.mBindError = error;
+		if (!reader.NextKept(let token))
 			return .Error;
-		}
+		return token == .EndArray ? .End : .Item;
 	}
 
 	/// @brief After a member's name: its value's first token.
@@ -285,14 +334,40 @@ public static class JsonBind
 	[Inline]
 	public static bool Value(JsonReader reader)
 	{
-		switch (reader.Next())
-		{
-		case .Ok:
-			return true;
-		case .Err(let error):
-			reader.mBindError = error;
-			return false;
-		}
+		return reader.NextKept(?);
+	}
+
+	// The errors of the inlined readers below, out of line: an error value in them would be a part of the
+	// generated method's stack frame, for every field
+
+	[NoInline]
+	static bool Mismatched(JsonReader reader, StringView expected)
+	{
+		reader.mBindError = Mismatch(reader, expected);
+		return false;
+	}
+
+	[NoInline]
+	static bool IntegerFailed(JsonReader reader, int64 min, int64 max)
+	{
+		reader.mBindError = IntegerError(reader, min, max);
+		return false;
+	}
+
+	[NoInline]
+	static bool UInt64Failed(JsonReader reader)
+	{
+		reader.mBindError = IntegerError(reader, "0", "18446744073709551615");
+		return false;
+	}
+
+	[NoInline]
+	static bool DoubleFailed(JsonReader reader)
+	{
+		if (reader.TokenType != .Number)
+			return Mismatched(reader, "a number");
+		reader.mBindError = At(reader, .NumberOutOfRange, scope $"The number {reader.RawValue} is beyond the range of a double (±1.7976931348623157e308)");
+		return false;
 	}
 
 	/// @brief Skip the value the current token starts, checking it (JsonReader.SkipValue).
@@ -349,10 +424,7 @@ public static class JsonBind
 	{
 		let token = reader.TokenType;
 		value = token == .True;
-		if (token == .True || token == .False)
-			return true;
-		reader.mBindError = Mismatch(reader, "`true` or `false`");
-		return false;
+		return token == .True || token == .False || Mismatched(reader, "`true` or `false`");
 	}
 
 	/// @brief An integer token within [min, max].
@@ -371,8 +443,7 @@ public static class JsonBind
 			if (value >= min && value <= max)
 				return true;
 		}
-		reader.mBindError = IntegerError(reader, min, max);
-		return false;
+		return IntegerFailed(reader, min, max);
 	}
 
 	static JsonParseError IntegerError(JsonReader reader, int64 min, int64 max)
@@ -387,10 +458,7 @@ public static class JsonBind
 	[Inline]
 	public static bool ReadUInt64(JsonReader reader, out uint64 value)
 	{
-		if (reader.TryGetUInt64(out value))
-			return true;
-		reader.mBindError = IntegerError(reader, "0", "18446744073709551615");
-		return false;
+		return reader.TryGetUInt64(out value) || UInt64Failed(reader);
 	}
 
 	static JsonParseError IntegerError(JsonReader reader, StringView min, StringView max)
@@ -408,13 +476,7 @@ public static class JsonBind
 	[Inline]
 	public static bool ReadDouble(JsonReader reader, out double value)
 	{
-		if (reader.TryGetDouble(out value))
-			return true;
-		if (reader.TokenType != .Number)
-			reader.mBindError = Mismatch(reader, "a number");
-		else
-			reader.mBindError = At(reader, .NumberOutOfRange, scope $"The number {reader.RawValue} is beyond the range of a double (±1.7976931348623157e308)");
-		return false;
+		return reader.TryGetDouble(out value) || DoubleFailed(reader);
 	}
 
 	/// @brief Any number token, as the correctly rounded float (parsed directly, not through a double,
@@ -482,10 +544,7 @@ public static class JsonBind
 	public static bool ReadText(JsonReader reader, out StringView text)
 	{
 		text = reader.StringValue;
-		if (reader.TokenType == .String)
-			return true;
-		reader.mBindError = Mismatch(reader, "a string");
-		return false;
+		return reader.TokenType == .String || Mismatched(reader, "a string");
 	}
 
 	/// @brief For a field that cannot be null: the mismatch error for `null`, else true.
@@ -495,10 +554,7 @@ public static class JsonBind
 	[Inline]
 	public static bool NotNull(JsonReader reader, StringView expected)
 	{
-		if (reader.TokenType != .Null)
-			return true;
-		reader.mBindError = Mismatch(reader, expected);
-		return false;
+		return reader.TokenType != .Null || Mismatched(reader, expected);
 	}
 
 	// Dictionary keys

@@ -31,14 +31,29 @@ public static class JsonSerializerCodeGen
 	{
 		public this()
 		{
-			mWrapMember.Set("JsonBeef.JsonBind.AtMember({0}, {1})");
-			mWrapIndex.Set("JsonBeef.JsonBind.AtIndex({0}, {1})");
+			mWrapMember.Set("JsonBeef.JsonBind.InMember({0}, {1})");
+			mWrapIndex.Set("JsonBeef.JsonBind.InIndex({0}, {1})");
 		}
 
-		/// `return .Err(<wrapped JsonBind.Error(_rd)>);`
+		/// Leaves the member loop at an error: `{ _failed = <reader, with the path added to its error>; break
+		/// _Members; }`. The error stays in the reader (`failed` is an expression for it) until the one return
+		/// after the loop. The method calls itself for nested objects, and in Debug every error value or
+		/// result written into it is a part of its stack frame (21 KB for 38 fields, before).
+		public new void Return(StringView indent, StringView failed)
+		{
+			mCode.AppendF("{}{}\n", indent, Exit(Wrap(failed, .. scope .()), .. scope .()));
+		}
+
+		/// The statement for Return, with the path in `failed` already.
+		public static void Exit(StringView failed, String code)
+		{
+			code.AppendF("{{ _failed = {}; break _Members; }}", failed);
+		}
+
+		/// Return for a JsonBind call that failed: its error is in the reader.
 		public void ReturnBind(StringView indent)
 		{
-			Return(indent, "JsonBeef.JsonBind.Error(_rd)");
+			Return(indent, "_rd");
 		}
 	}
 
@@ -143,7 +158,7 @@ public static class JsonSerializerCodeGen
 	static void EmitRead(Emitter e, Type type, TypePlan plan, JsonObjectAttribute attribute)
 	{
 		let code = e.mCode;
-		code.Append("\tif (!JsonBeef.JsonBind.BeginObject(_rd))\n\t\treturn .Err(JsonBeef.JsonBind.Error(_rd));\n");
+		code.Append("\tif (!JsonBeef.JsonBind.BeginObject(_rd))\n\t\treturn JsonBeef.JsonBind.Fail(_rd);\n");
 		bool anyRequired = false;
 		for (let field in plan.mFields)
 			anyRequired |= field.mRequired;
@@ -152,11 +167,11 @@ public static class JsonSerializerCodeGen
 		int words = (plan.mSlots + 63) / 64;
 		if (words > 0)
 			code.AppendF("\tuint64[{}] _seen = default;\n\tint _next = 0;\n", words);
-		code.Append("\twhile (true)\n\t{\n");
-		code.Append("\t\tlet _step = JsonBeef.JsonBind.NextMember(_rd);\n\t\tif (_step != .Item)\n\t\t{\n\t\t\tif (_step == .Error)\n\t\t\t\treturn .Err(JsonBeef.JsonBind.Error(_rd));\n\t\t\tbreak;\n\t\t}\n");
+		code.Append("\tJsonBeef.JsonReader _failed = null;\n\t_Members: while (true)\n\t{\n");
+		code.Append("\t\tlet _step = JsonBeef.JsonBind.NextMember(_rd);\n\t\tif (_step != .Item)\n\t\t{\n\t\t\tif (_step == .Error)\n\t\t\t\t_failed = _rd;\n\t\t\tbreak;\n\t\t}\n");
 		code.Append("\t\tint _f = -1;\n");
 		if (plan.mSlots > 0)
-			code.Append("\t\tStringView _name = _rd.StringValue;\n");
+			code.Append("\t\tStringView _name = _rd.StringValue;\n\t\tbool _again = false;\n");
 
 		// The slots in order (the discriminator first), each with its names
 		let slotNames = scope List<List<StringView>>();
@@ -206,17 +221,18 @@ public static class JsonSerializerCodeGen
 			code.Append("\t\t\tdefault:\n\t\t\t}\n\t\t}\n");
 			// A second member for a slot
 			code.Append("\t\tif (_f >= 0)\n\t\t{\n\t\t\tuint64 _bit = 1UL << (_f & 63);\n\t\t\tif ((_seen[_f >> 6] & _bit) != 0)\n\t\t\t{\n");
-			code.Append("\t\t\t\tswitch (JsonBeef.JsonBind.OnDuplicate(_rd))\n\t\t\t\t{\n\t\t\t\tcase .Error: return .Err(JsonBeef.JsonBind.Error(_rd));\n\t\t\t\tcase .Skip: _f = -2;\n\t\t\t\tcase .Read:\n\t\t\t\t}\n\t\t\t}\n");
+			code.Append("\t\t\t\tswitch (JsonBeef.JsonBind.OnDuplicate(_rd))\n\t\t\t\t{\n\t\t\t\tcase .Error: _failed = _rd; break _Members;\n\t\t\t\tcase .Skip: _f = -2;\n\t\t\t\tcase .Read: _again = true;\n\t\t\t\t}\n\t\t\t}\n");
 			code.Append("\t\t\tif (_f >= 0)\n\t\t\t{\n\t\t\t\t_seen[_f >> 6] |= _bit;\n\t\t\t\t_next = _f + 1;\n\t\t\t}\n\t\t}\n");
 		}
 		if (attribute.Strict)
-			code.Append("\t\tif (_f == -1)\n\t\t\treturn .Err(JsonBeef.JsonBind.Unknown(_rd));\n");
-		code.Append("\t\tif (!JsonBeef.JsonBind.Value(_rd))\n\t\t\treturn .Err(JsonBeef.JsonBind.Error(_rd));\n");
+			code.AppendF("\t\tif (_f == -1)\n\t\t\t{}\n", Emitter.Exit("JsonBeef.JsonBind.Keep(_rd, JsonBeef.JsonBind.Unknown(_rd))", .. scope .()));
+		code.AppendF("\t\tif (!JsonBeef.JsonBind.Value(_rd))\n\t\t\t{}\n", Emitter.Exit("_rd", .. scope .()));
 		code.Append("\t\tswitch (_f)\n\t\t{\n");
 		if (plan.mDiscriminatorSlot >= 0)
 		{
-			code.AppendF("\t\tcase {}:\n\t\t\tif (!JsonBeef.JsonBind.CheckTypeName(_rd, {}, {}))\n\t\t\t\treturn .Err(JsonBeef.JsonBind.AtMember(JsonBeef.JsonBind.Error(_rd), {}));\n",
-				plan.mDiscriminatorSlot, Literal.Append(.. scope .(), plan.mDiscriminator), Literal.Append(.. scope .(), plan.mTypeName), Literal.Append(.. scope .(), plan.mDiscriminator));
+			code.AppendF("\t\tcase {}:\n\t\t\tif (!JsonBeef.JsonBind.CheckTypeName(_rd, {}, {}))\n\t\t\t\t{}\n",
+				plan.mDiscriminatorSlot, Literal.Append(.. scope .(), plan.mDiscriminator), Literal.Append(.. scope .(), plan.mTypeName),
+				Emitter.Exit(scope $"JsonBeef.JsonBind.InMember(_rd, {Literal.Append(.. scope .(), plan.mDiscriminator)})", .. scope .()));
 		}
 		for (let field in plan.mFields)
 		{
@@ -225,17 +241,25 @@ public static class JsonSerializerCodeGen
 			e.mNaming = field.mNaming;
 			e.mPath.Add(new .(false, Literal.Append(.. scope .(), field.mName)));
 			let target = scope $"this.{field.mField.Name}";
+			if (field.mSpec.mKind == .Object)
+			{
+				// LastWins: the last object as it is, not read into what an earlier one of the name left
+				code.Append("\t\t\tif (_again)\n\t\t\t{\n");
+				Ownership.EmitDeleteOwned(code, "\t\t\t\t", field.mSpec, target);
+				code.AppendF("\t\t\t\t{} = {};\n\t\t\t}}\n", target, field.mSpec.mType.IsValueType ? ".()" : "null");
+			}
 			EmitReadValue(e, "\t\t\t", field.mSpec, target, scope $"{target} = {{0}};");
 			delete e.mPath.PopBack();
 		}
-		code.Append("\t\tdefault:\n\t\t\tif (!JsonBeef.JsonBind.Skip(_rd))\n\t\t\t\treturn .Err(JsonBeef.JsonBind.Error(_rd));\n\t\t}\n\t}\n");
+		code.AppendF("\t\tdefault:\n\t\t\tif (!JsonBeef.JsonBind.Skip(_rd))\n\t\t\t\t{}\n\t\t}}\n\t}}\n", Emitter.Exit("_rd", .. scope .()));
+		code.Append("\tif (_failed != null)\n\t\treturn JsonBeef.JsonBind.Fail(_failed);\n");
 
 		// Required members
 		for (let field in plan.mFields)
 		{
 			if (!field.mRequired)
 				continue;
-			code.AppendF("\tif ((_seen[{}] & {}UL) == 0)\n\t\treturn .Err(JsonBeef.JsonBind.Missing(_rd, _start, {}));\n", field.mSlot >> 6, 1UL << (field.mSlot & 63), Literal.Append(.. scope .(), field.mName));
+			code.AppendF("\tif ((_seen[{}] & {}UL) == 0)\n\t\treturn JsonBeef.JsonBind.Fail(JsonBeef.JsonBind.Keep(_rd, JsonBeef.JsonBind.Missing(_rd, _start, {})));\n", field.mSlot >> 6, 1UL << (field.mSlot & 63), Literal.Append(.. scope .(), field.mName));
 		}
 		code.Append("\treturn .Ok;\n");
 	}
@@ -298,14 +322,14 @@ public static class JsonSerializerCodeGen
 			let converterName = spec.mConverter.GetFullName(.. scope .());
 			if (!existing.IsEmpty)
 			{
-				code.AppendF("{}if ({}.Read(_rd, ref {}) case .Err(let _ce))\n", indent, converterName, existing);
-				e.Return(inner, "_ce");
+				code.AppendF("{}if (JsonBeef.JsonBind.Failed(_rd, {}.Read(_rd, ref {})))\n", indent, converterName, existing);
+				e.ReturnBind(inner);
 			}
 			else
 			{
 				let local = e.Local("c", .. scope .());
-				code.AppendF("{}{{\n{}{} {} = default;\n{}if ({}.Read(_rd, ref {}) case .Err(let _ce))\n", indent, inner, typeName, local, inner, converterName, local);
-				e.Return(scope $"{inner}\t", "_ce");
+				code.AppendF("{}{{\n{}{} {} = default;\n{}if (JsonBeef.JsonBind.Failed(_rd, {}.Read(_rd, ref {})))\n", indent, inner, typeName, local, inner, converterName, local);
+				e.ReturnBind(scope $"{inner}\t");
 				Assign(code, inner, assign, local);
 				code.AppendF("{}}}\n", indent);
 			}
@@ -351,7 +375,7 @@ public static class JsonSerializerCodeGen
 			code.AppendF("{0}{1} {2} = ({1}){3};\n{0}if ((int64){2} != {3} || !(", inner, typeName, local, number);
 			EnumEmit.EmitIsCase(code, spec.mType, local);
 			code.Append("))\n");
-			e.Return(scope $"{inner}\t", scope $"JsonBeef.JsonBind.UnknownNumber(_rd, {Literal.Append(.. scope .(), typeName)})");
+			e.Return(scope $"{inner}\t", scope $"JsonBeef.JsonBind.Keep(_rd, JsonBeef.JsonBind.UnknownNumber(_rd, {Literal.Append(.. scope .(), typeName)}))");
 		}
 		else
 		{
@@ -371,7 +395,7 @@ public static class JsonSerializerCodeGen
 				code.AppendF("{}case {}: {} = .{};\n", inner, Literal.Append(.. scope .(), name), local, field.Name);
 			}
 			code.AppendF("{}default:\n", inner);
-			e.Return(scope $"{inner}\t", scope $"JsonBeef.JsonBind.UnknownCase(_rd, {Literal.Append(.. scope .(), cases)})");
+			e.Return(scope $"{inner}\t", scope $"JsonBeef.JsonBind.Keep(_rd, JsonBeef.JsonBind.UnknownCase(_rd, {Literal.Append(.. scope .(), cases)}))");
 			code.AppendF("{}}}\n", inner);
 		}
 		Assign(code, inner, assign, local);
@@ -397,16 +421,16 @@ public static class JsonSerializerCodeGen
 			e.ReturnBind(inner);
 			if (!existing.IsEmpty)
 			{
-				code.AppendF("{}if ({}.JsonRead(_rd, _alloc) case .Err(let _oe))\n", indent, existing);
-				e.Return(inner, "_oe");
+				code.AppendF("{}if (JsonBeef.JsonBind.Failed(_rd, {}.JsonRead(_rd, _alloc)))\n", indent, existing);
+				e.ReturnBind(inner);
 			}
 			else
 			{
 				let local = e.Local("o", .. scope .());
 				// (On an error too, so that what it read has an owner)
-				code.AppendF("{0}{{\n{1}{2} {3} = .();\n{1}if ({3}.JsonRead(_rd, _alloc) case .Err(let _oe))\n{1}{{\n", indent, inner, typeName, local);
+				code.AppendF("{0}{{\n{1}{2} {3} = .();\n{1}if (JsonBeef.JsonBind.Failed(_rd, {3}.JsonRead(_rd, _alloc)))\n{1}{{\n", indent, inner, typeName, local);
 				Assign(code, scope $"{inner}\t", assign, local);
-				e.Return(scope $"{inner}\t", "_oe");
+				e.ReturnBind(scope $"{inner}\t");
 				code.AppendF("{}}}\n", inner);
 				Assign(code, inner, assign, local);
 				code.AppendF("{}}}\n", indent);
@@ -441,8 +465,8 @@ public static class JsonSerializerCodeGen
 		}
 		else if (!existing.IsEmpty)
 		{
-			code.AppendF("{0}if ({1} == null)\n{0}\t{1} = {2};\n{0}if ({1}.JsonRead(_rd, _alloc) case .Err(let _oe))\n", inner, existing, Ownership.NewExpr(.. scope .(), typeName));
-			e.Return(scope $"{inner}\t", "_oe");
+			code.AppendF("{0}if ({1} == null)\n{0}\t{1} = {2};\n{0}if (JsonBeef.JsonBind.Failed(_rd, {1}.JsonRead(_rd, _alloc)))\n", inner, existing, Ownership.NewExpr(.. scope .(), typeName));
+			e.ReturnBind(scope $"{inner}\t");
 		}
 		else
 		{
@@ -450,8 +474,8 @@ public static class JsonSerializerCodeGen
 			let local = e.Local("o", .. scope .());
 			code.AppendF("{}let {} = {};\n", inner, local, Ownership.NewExpr(.. scope .(), typeName));
 			Assign(code, inner, assign, local);
-			code.AppendF("{}if ({}.JsonRead(_rd, _alloc) case .Err(let _oe))\n", inner, local);
-			e.Return(scope $"{inner}\t", "_oe");
+			code.AppendF("{}if (JsonBeef.JsonBind.Failed(_rd, {}.JsonRead(_rd, _alloc)))\n", inner, local);
+			e.ReturnBind(scope $"{inner}\t");
 		}
 		code.AppendF("{}}}\n", indent);
 	}
@@ -515,17 +539,15 @@ public static class JsonSerializerCodeGen
 			EmitDispatchCase(code, baseType.GetFullName(.. scope .()), assign, wrap, "\t");
 			code.Append("\t\tbreak;\n\t}\n");
 		}
-		code.Append("\treturn .Err(");
-		code.Append(scope String(wrap)..Replace("{1}", scope $"JsonBeef.JsonBind.UnknownType(_rd, {Literal.Append(.. scope .(), discriminator)}, {nameLocal}, {Literal.Append(.. scope .(), expected)})"));
-		code.Append(");\n}\n");
+		code.AppendF("\t{}\n}}\n", Emitter.Exit(scope String(wrap)..Replace("{1}", scope $"JsonBeef.JsonBind.Keep(_rd, JsonBeef.JsonBind.UnknownType(_rd, {Literal.Append(.. scope .(), discriminator)}, {nameLocal}, {Literal.Append(.. scope .(), expected)}))"), .. scope .()));
 		return code;
 	}
 
 	[Comptime]
 	static void EmitDispatchCase(String code, StringView typeName, StringView assign, StringView wrap, StringView extra = "")
 	{
-		code.AppendF("{0}\t{{\n{0}\t\tlet _po = {1};\n{0}\t\t{2}\n{0}\t\tif (_po.JsonRead(_rd, _alloc) case .Err(let _pe))\n{0}\t\t\treturn .Err({3});\n{0}\t}}\n",
-			extra, Ownership.NewExpr(.. scope .(), typeName), scope String(assign)..Replace("{0}", "_po"), scope String(wrap)..Replace("{1}", "_pe"));
+		code.AppendF("{0}\t{{\n{0}\t\tlet _po = {1};\n{0}\t\t{2}\n{0}\t\tif (JsonBeef.JsonBind.Failed(_rd, _po.JsonRead(_rd, _alloc)))\n{0}\t\t\t{3}\n{0}\t}}\n",
+			extra, Ownership.NewExpr(.. scope .(), typeName), scope String(assign)..Replace("{0}", "_po"), Emitter.Exit(scope String(wrap)..Replace("{1}", "_rd"), .. scope .()));
 	}
 
 	[Comptime]
@@ -641,7 +663,7 @@ public static class JsonSerializerCodeGen
 					code.AppendF("{}case {}: {} = .{};\n", body, Literal.Append(.. scope .(), name), key, field.Name);
 				}
 				code.AppendF("{}default:\n", body);
-				e.Return(scope $"{body}\t", scope $"JsonBeef.JsonBind.BadKey(_rd, {Literal.Append(.. scope .(), scope $"one of: {cases}")})");
+				e.Return(scope $"{body}\t", scope $"JsonBeef.JsonBind.Keep(_rd, JsonBeef.JsonBind.BadKey(_rd, {Literal.Append(.. scope .(), scope $"one of: {cases}")}))");
 				code.AppendF("{}}}\n", body);
 			}
 			// The key's text, for the path of an error in its value

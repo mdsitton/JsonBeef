@@ -259,6 +259,45 @@ struct Bad
 }
 #endif
 
+// FIXTURE EnumCaseCollision: [JsonObject] Fixtures.Bad.ports: the cases HttpPort and HTTPPort of Fixtures.Port are both named "http_port"
+#if FIXTURE_EnumCaseCollision
+enum Port { HttpPort, HTTPPort }
+
+[JsonObject(Naming = .SnakeCase)]
+class Bad
+{
+	public List<Port?> ports;
+}
+#endif
+
+// FIXTURE EnumKeyCollision: [JsonObject] Fixtures.Bad.names: the cases HttpPort and HTTPPort of Fixtures.Port are both named "http_port"
+#if FIXTURE_EnumKeyCollision
+enum Port { HttpPort, HTTPPort }
+
+[JsonObject(Naming = .SnakeCase)]
+class Bad
+{
+	public Dictionary<Port, String> names;
+}
+#endif
+
+// FIXTURE OkEnumCasesWithoutOneName: OK
+#if FIXTURE_OkEnumCasesWithoutOneName
+enum Port { HttpPort, HTTPPort }
+
+[JsonObject]
+class Declared
+{
+	public Port port;
+}
+
+[JsonObject(Naming = .SnakeCase, EnumsAsNumbers = true)]
+class Numbers
+{
+	public Port port;
+}
+#endif
+
 // FIXTURE DuplicateTypeName: have the type name "same"
 #if FIXTURE_DuplicateTypeName
 [JsonObject(Discriminator = "kind")]

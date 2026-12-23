@@ -123,11 +123,19 @@ public struct JsonReadConfig
 	/// @brief Maximum nesting depth of arrays and objects: 1 allows `[1]` but not `[[1]]`. 0 =
 	/// unlimited (the reader is iterative: depth costs one bit per level).
 	public int MaxDepth = 1024;
+	/// @brief Typed reads ([JsonObject], also from a JsonNode): the deepest an object may be that is read
+	/// into a field, counted as MaxDepth counts. Generated code calls itself for nested objects, so depth
+	/// costs stack there: for a type of 38 fields 0.5 KB per level in Release and 4.5 KB in Debug. The
+	/// default fits an 8 MB stack many times over, and the 1 MB of a Windows program in Release; a Debug
+	/// build has room there for 200 levels of such a type (lower it for large types on small stacks). What
+	/// no field maps is skipped without recursion, to MaxDepth. 0 = unlimited.
+	public int MaxTypedDepth = 512;
 	/// @brief Maximum input size in bytes. 0 = unlimited.
 	public int MaxInputBytes = 0;
 	/// @brief Maximum length in bytes of a string or member name after unescaping. 0 = unlimited.
 	public int MaxStringBytes = 0;
-	/// @brief Maximum length in bytes of a number token. 0 = unlimited (conversions are bounded anyway).
+	/// @brief Maximum length in bytes of a number token. 0 = unlimited (a JSON5
+	/// hexadecimal number then takes time quadratic in its length: tenths of a second for 200,000 digits).
 	public int MaxNumberLength = 0;
 	/// @brief JsonDocument: maximum number of values (every array, object, string, number and literal).
 	/// 0 = unlimited. Bounds memory: `[[],[],…]` costs a 40-byte record per two input bytes.

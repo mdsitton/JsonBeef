@@ -329,6 +329,44 @@ static class JsonObjectTests
 		Test.Assert(Write(tree, .. scope .()) == text);
 	}
 
+	/// Generated code recurses for nested objects: a limit of its own, from text, streams and nodes; what no
+	/// field maps may be as deep as MaxDepth allows.
+	[Test]
+	public static void Recursive_MaxTypedDepth()
+	{
+		static String Nested(StringView name, int depth, String output)
+		{
+			for (int i < depth - 1)
+				output.AppendF("{{\"{}\":", name);
+			output.Append("{}");
+			output.Append('}', depth - 1);
+			return output;
+		}
+		static int Depth(TestTree tree) => tree == null ? 0 : 1 + Depth(tree.next);
+
+		var config = JsonReadConfig();
+		config.MaxTypedDepth = 20;
+		let fits = Nested("next", 20, scope .());
+		let deep = Nested("next", 21, scope .());
+		let tree = scope TestTree();
+		ExpectOk(JsonSerializer.Read(fits, tree, config));
+		Test.Assert(Depth(tree) == 20);
+		ExpectError(JsonSerializer.Read(deep, scope TestTree(), config), .ResourceLimitExceeded, "exceeds MaxTypedDepth (20)");
+		ExpectError(JsonSerializer.Read(scope JsonTestStream(deep, 7), scope TestTree(), config), .ResourceLimitExceeded, "exceeds MaxTypedDepth (20)");
+		ExpectOk(JsonSerializer.Read(Nested("unknown", 1000, scope .()), scope TestTree(), config));
+		config.MaxTypedDepth = 0;
+		ExpectOk(JsonSerializer.Read(deep, scope TestTree(), config));
+		// The default, and for a node of a document without a depth limit
+		Test.Assert(JsonReadConfig().MaxTypedDepth == 512);
+		let tooDeep = Nested("next", 513, scope .());
+		ExpectError(JsonSerializer.Read(tooDeep, scope TestTree()), .ResourceLimitExceeded, "exceeds MaxTypedDepth (512)");
+		var unlimited = JsonReadConfig();
+		unlimited.MaxDepth = 0;
+		let doc = scope JsonDocument();
+		Test.Assert(doc.Read(Nested("next", 100000, scope .()), unlimited) case .Ok);
+		ExpectError(JsonSerializer.Read(doc.Root, scope TestTree()), .ResourceLimitExceeded, "exceeds MaxTypedDepth (512)");
+	}
+
 	const String cConfig = """
 		{
 		  "id": "c1", "poolSize": 16, "level": -128, "enabled?": true, "descr": "older name",
@@ -446,6 +484,9 @@ static class JsonObjectTests
 		let config = scope TestConfig();
 		ExpectOk(JsonSerializer.Read("{\"id\": \"a\", \"id\": \"b\", \"groups\": {\"k\": [], \"k\": [1]}}", config, last));
 		Test.Assert(config.Id == "b" && config.Groups["k"].Count == 1);
+		// The last object, not both merged (as JsonDocument has it)
+		ExpectOk(JsonSerializer.Read("{\"id\": \"a\", \"main\": {\"Host\": \"h\", \"Port\": 1}, \"main\": {\"Port\": 2}, \"origin\": {\"x\": 1}, \"origin\": {\"y\": 2}}", config, last));
+		Test.Assert(config.Main.Host == null && config.Main.Port == 2 && config.Origin.x == 0 && config.Origin.y == 2);
 		var first = JsonReadConfig();
 		first.DuplicateNames = .FirstWins;
 		let config2 = scope TestConfig();

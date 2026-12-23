@@ -66,6 +66,8 @@ public class JsonReader
 	internal bool mStreaming;
 	/// Typed binding: the error of the JsonBind call that last returned false.
 	internal JsonParseError mBindError;
+	/// Typed binding: the config's MaxTypedDepth (int.MaxValue: none).
+	internal int mMaxTypedDepth = int.MaxValue;
 
 	/// @brief Create a reader with no input; call Reset before reading.
 	public this()
@@ -102,6 +104,7 @@ public class JsonReader
 	public void Reset(StringView input, JsonReadConfig config)
 	{
 		mStreaming = false;
+		mMaxTypedDepth = config.MaxTypedDepth > 0 ? config.MaxTypedDepth : int.MaxValue;
 		mBytes.Reset(ByteCursor<JsonText>(input, JsonInput.Settings(config)), config);
 	}
 
@@ -121,6 +124,7 @@ public class JsonReader
 	public void Reset(Stream stream, JsonReadConfig config)
 	{
 		mStreaming = true;
+		mMaxTypedDepth = config.MaxTypedDepth > 0 ? config.MaxTypedDepth : int.MaxValue;
 		if (mStream == null)
 		{
 			mStream = new .();
@@ -143,6 +147,29 @@ public class JsonReader
 		if (mStream.NextToken() case .Ok(let token))
 			return .Ok(token);
 		return .Err(mStream.mError);
+	}
+
+	/// Typed binding: Next with the error kept in mBindError, so that generated code, which calls itself for
+	/// nested objects, holds no error value on its stack. @return Whether there is a token.
+	[Inline]
+	internal bool NextKept(out JsonToken token)
+	{
+		if (!mStreaming)
+		{
+			if (mBytes.NextToken() case .Ok(out token))
+				return true;
+		}
+		else if (mStream.NextToken() case .Ok(out token))
+			return true;
+		token = .None;
+		return KeepNextError();
+	}
+
+	[NoInline]
+	bool KeepNextError()
+	{
+		mBindError = mStreaming ? mStream.mError : mBytes.mError;
+		return false;
 	}
 
 	/// @brief The last token Next returned.
