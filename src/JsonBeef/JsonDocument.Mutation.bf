@@ -98,14 +98,21 @@ extension JsonDocument
 		JsonTree.MarkRemovedSubtree(mNodes.Ptr, top);
 	}
 
-	/// Links new node `id` into `parent` before `before` (0: at the end).
+	/// Links new node `id` (a member: named already) into `parent` before `before` (0: at the end).
 	internal void LinkBefore(uint32 parent, uint32 id, uint32 before)
 	{
 		if (before == 0)
+		{
 			JsonTree.LinkLastFresh(mNodes.Ptr, parent, id);
+			// The last member of its name is the one lookups find: an index stays true with it added
+			if (mIndexes.TryGetValue(parent, let index))
+				index.Set(this, id, NameOf(id));
+		}
 		else
+		{
 			JsonTree.LinkBefore(mNodes.Ptr, before, id);
-		DropIndex(parent);
+			DropIndex(parent);
+		}
 		MarkChildrenChanged(parent);
 		MarkNew(id);
 	}

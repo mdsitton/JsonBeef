@@ -22,6 +22,38 @@ static class JsonDocumentTests
 		return output;
 	}
 
+	/// A large object's name index follows members appended to it (dropped, every next lookup built it
+	/// again: a merge patch of n new members took n² steps), and is dropped by other changes.
+	[Test]
+	public static void Index_FollowsAppendedMembers()
+	{
+		let doc = scope JsonDocument();
+		let root = doc.CreateRoot().SetObject();
+		for (int i < 20000)
+			root.Set(scope $"key{i}").SetNumber((int64)i);
+		Test.Assert(root.Count == 20000 && doc.mIndexes.ContainsKey(root.Id.mValue));
+		for (int i < 20000)
+			Test.Assert(root[scope $"key{i}"].GetInt64() == i);
+		// The last of a repeated name, as without an index
+		root.Add("key7").SetString("again");
+		Test.Assert(doc.mIndexes.ContainsKey(root.Id.mValue) && root["key7"].GetString() == "again");
+		root["key7"].Remove();
+		Test.Assert(root["key7"].GetInt64() == 7 && root.Count == 20000);
+		root["key8"].InsertBefore("key9").SetBool(true);
+		Test.Assert(root["key9"].GetInt64() == 9);
+		root["key9"].Rename("key10");
+		Test.Assert(root["key9"].GetBool() && root["key10"].GetInt64() == 10);
+
+		let patch = scope String("{");
+		for (int i < 20000)
+			patch.AppendF("{}\"new{}\":{}", i == 0 ? "" : ",", i, i);
+		patch.Append('}');
+		let source = scope JsonDocument();
+		Read(source, patch);
+		JsonPatch.Merge(doc, source.Root);
+		Test.Assert(root.Count == 40001 && root["new19999"].GetInt64() == 19999 && root["key10"].GetInt64() == 10);
+	}
+
 	[Test]
 	public static void Build_TreeAndNavigation()
 	{
