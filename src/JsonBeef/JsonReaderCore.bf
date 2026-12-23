@@ -612,13 +612,7 @@ internal class JsonReaderCore<TCursor> where TCursor : IInputCursor
 				{
 				}
 				if (!Avail(mPos))
-				{
-					mState = .End;
-					mToken = .EndOfDocument;
-					mTokenStart = mPos;
-					mTokenEnd = mPos;
-					return .Ok(.EndOfDocument);
-				}
+					return EndDocument();
 			}
 			return ReadValue(false);
 		case .Value:
@@ -660,10 +654,24 @@ internal class JsonReaderCore<TCursor> where TCursor : IInputCursor
 		case .Closing:
 			return ReadClosing();
 		case .End:
-			return .Ok(.EndOfDocument);
+			return EndDocument();
 		case .Failed:
 			return .Err(.());
 		}
+	}
+
+	/// Nothing more to read at depth 0: the end of the document, unless the input failed (I/O, a size
+	/// limit) instead of ending, which is its error.
+	[NoInline]
+	Result<JsonToken, JsonFailure> EndDocument()
+	{
+		if (mInputFailed)
+			return .Err(EndOfInput("The input could not be read to its end"));
+		mState = .End;
+		mToken = .EndOfDocument;
+		mTokenStart = mPos;
+		mTokenEnd = mPos;
+		return .Ok(.EndOfDocument);
 	}
 
 	/// After a value: `,` or the container's end; at depth 0, nothing but whitespace.
@@ -675,11 +683,7 @@ internal class JsonReaderCore<TCursor> where TCursor : IInputCursor
 		{
 			if (Avail(mPos))
 				return UnexpectedAfterValue();
-			mState = .End;
-			mToken = .EndOfDocument;
-			mTokenStart = mPos;
-			mTokenEnd = mPos;
-			return .Ok(.EndOfDocument);
+			return EndDocument();
 		}
 		bool inObject = InObject;
 		if (!Avail(mPos))
@@ -1060,13 +1064,21 @@ internal class JsonReaderCore<TCursor> where TCursor : IInputCursor
 		if (mConfig.MaxNumberLength > 0 && length > mConfig.MaxNumberLength)
 			return .Err(Fail(.ResourceLimitExceeded, scope $"The number ({length} bytes) exceeds MaxNumberLength ({mConfig.MaxNumberLength})", start, length));
 		// Something that continues the number's text: a malformed number, not a missing separator
-		if (Avail(p) && (IsWordByte(mData[p]) || mData[p] == '.' || mData[p] == '+' || mData[p] == '-'))
+		if (Avail(p))
 		{
-			let message = scope String();
-			message.Append("Unexpected ");
-			Hex.AppendCharDescription(message, mData, p, mEnd, let charLength);
-			message.AppendF(" after the number `{}`", View(start, length));
-			return .Err(Fail(.InvalidNumber, message, p, charLength));
+			if (IsWordByte(mData[p]) || mData[p] == '.' || mData[p] == '+' || mData[p] == '-')
+			{
+				let message = scope String();
+				message.Append("Unexpected ");
+				Hex.AppendCharDescription(message, mData, p, mEnd, let charLength);
+				message.AppendF(" after the number `{}`", View(start, length));
+				return .Err(Fail(.InvalidNumber, message, p, charLength));
+			}
+		}
+		else if (mInputFailed)
+		{
+			// The input failed here (I/O, a size limit): there may be more digits
+			return .Err(Fail(.UnexpectedEndOfInput, "The input ends inside a number", p, 0));
 		}
 		if (isFloat)
 		{
@@ -1893,13 +1905,7 @@ internal class JsonReaderCore<TCursor> where TCursor : IInputCursor
 		if (mPendingCloses == 0 && !(mClosingAtEnd && mDepth > 0))
 		{
 			if (mClosingAtEnd)
-			{
-				mState = .End;
-				mToken = .EndOfDocument;
-				mTokenStart = mPos;
-				mTokenEnd = mPos;
-				return .Ok(.EndOfDocument);
-			}
+				return EndDocument();
 			mState = .AfterValue;
 			return ReadAfterValue();
 		}

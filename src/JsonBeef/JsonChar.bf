@@ -63,6 +63,53 @@ internal static class JsonChar
 		return c == ' ' || c == '\n' || c == '\r' || c == '\t';
 	}
 
+	/// @brief The length of the JSON5 whitespace beyond JSON's at `p` (VT, FF, and the Zs spaces NBSP,
+	/// U+1680, U+2000-U+200A, U+202F, U+205F, U+3000, with U+2028, U+2029 and U+FEFF), or 0.
+	/// @param p The bytes, valid UTF-8.
+	/// @param length How many there are.
+	public static int Json5SpaceLength(char8* p, int length)
+	{
+		if (length <= 0)
+			return 0;
+		uint8 b = (uint8)p[0];
+		if (b == 0x0B || b == 0x0C)
+			return 1;
+		if (b == 0xC2)
+			return (length >= 2 && (uint8)p[1] == 0xA0) ? 2 : 0;
+		if (length < 3)
+			return 0;
+		uint8 b1 = (uint8)p[1];
+		uint8 b2 = (uint8)p[2];
+		switch (b)
+		{
+		case 0xE1:
+			return (b1 == 0x9A && b2 == 0x80) ? 3 : 0;
+		case 0xE2:
+			if (b1 == 0x80 && ((b2 >= 0x80 && b2 <= 0x8A) || b2 == 0xA8 || b2 == 0xA9 || b2 == 0xAF))
+				return 3;
+			return (b1 == 0x81 && b2 == 0x9F) ? 3 : 0;
+		case 0xE3:
+			return (b1 == 0x80 && b2 == 0x80) ? 3 : 0;
+		case 0xEF:
+			return (b1 == 0xBB && b2 == 0xBF) ? 3 : 0;
+		default:
+			return 0;
+		}
+	}
+
+	/// @brief Whether a line ends at `p`: LF, CR, and in JSON5 U+2028 and U+2029, which end a `//` comment
+	/// there.
+	/// @param p The bytes, valid UTF-8.
+	/// @param length How many there are.
+	/// @param json5 Whether the text is JSON5.
+	public static bool IsLineEnd(char8* p, int length, bool json5)
+	{
+		if (length <= 0)
+			return false;
+		return p[0] == '\n' || p[0] == '\r' ||
+			(json5 && length >= 3 && (uint8)p[0] == 0xE2 && (uint8)p[1] == 0x80 && ((uint8)p[2] & 0xFE) == 0xA8);
+	}
+
 	[Inline]
 	public static bool IsDigit(char8 c)
 	{

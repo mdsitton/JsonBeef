@@ -5,17 +5,19 @@ using System.IO;
 namespace JsonBeef.Tests;
 
 /// A read-only stream over text that hands out at most `chunk` bytes per read, so a reader's refills
-/// land everywhere.
+/// land everywhere, and that fails once `failAt` bytes were read (if set).
 class JsonTestStream : Stream
 {
 	StringView mText;
 	int mPosition;
 	int mChunk;
+	int mFailAt;
 
-	public this(StringView text, int chunk)
+	public this(StringView text, int chunk, int failAt = -1)
 	{
 		mText = text;
 		mChunk = Math.Max(chunk, 1);
+		mFailAt = failAt;
 	}
 
 	public override int64 Position
@@ -32,7 +34,11 @@ class JsonTestStream : Stream
 
 	public override Result<int> TryRead(Span<uint8> data)
 	{
+		if (mFailAt >= 0 && mPosition >= mFailAt)
+			return .Err;
 		int count = Math.Min(Math.Min(data.Length, mChunk), mText.Length - mPosition);
+		if (mFailAt >= 0)
+			count = Math.Min(count, mFailAt - mPosition);
 		Internal.MemCpy(data.Ptr, mText.Ptr + mPosition, count);
 		mPosition += count;
 		return count;

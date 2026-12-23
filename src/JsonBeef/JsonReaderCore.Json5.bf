@@ -32,34 +32,15 @@ extension JsonReaderCore<TCursor> where TCursor : IInputCursor
 		return true;
 	}
 
-	/// The length of the JSON5 whitespace beyond JSON's at `p` (VT, FF, and the Zs spaces NBSP, U+1680,
-	/// U+2000-U+200A, U+202F, U+205F, U+3000, with U+2028, U+2029 and U+FEFF), or 0.
+	/// The length of the JSON5 whitespace beyond JSON's at `p` (JsonChar.Json5SpaceLength), or 0; more of
+	/// a stream is read only for a byte that may start one.
 	int Json5SpaceLength(int p)
 	{
 		uint8 b = (uint8)mData[p];
-		if (b == 0x0B || b == 0x0C)
-			return 1;
-		if (b == 0xC2)
-			return (AvailN(p, 2) && (uint8)mData[p + 1] == 0xA0) ? 2 : 0;
-		if (b != 0xE1 && b != 0xE2 && b != 0xE3 && b != 0xEF)
+		int length = b < 0x80 ? 1 : b == 0xC2 ? 2 : (b == 0xE1 || b == 0xE2 || b == 0xE3 || b == 0xEF) ? 3 : 0;
+		if (length == 0 || !AvailN(p, length))
 			return 0;
-		if (!AvailN(p, 3))
-			return 0;
-		uint8 b1 = (uint8)mData[p + 1];
-		uint8 b2 = (uint8)mData[p + 2];
-		switch (b)
-		{
-		case 0xE1:
-			return (b1 == 0x9A && b2 == 0x80) ? 3 : 0;
-		case 0xE2:
-			if (b1 == 0x80 && ((b2 >= 0x80 && b2 <= 0x8A) || b2 == 0xA8 || b2 == 0xA9 || b2 == 0xAF))
-				return 3;
-			return (b1 == 0x81 && b2 == 0x9F) ? 3 : 0;
-		case 0xE3:
-			return (b1 == 0x80 && b2 == 0x80) ? 3 : 0;
-		default:
-			return (b1 == 0xBB && b2 == 0xBF) ? 3 : 0;
-		}
+		return JsonChar.Json5SpaceLength(mData + p, length);
 	}
 
 	// Strings
@@ -496,13 +477,21 @@ extension JsonReaderCore<TCursor> where TCursor : IInputCursor
 		if (mConfig.MaxNumberLength > 0 && length > mConfig.MaxNumberLength)
 			return .Err(Fail(.ResourceLimitExceeded, scope $"The number ({length} bytes) exceeds MaxNumberLength ({mConfig.MaxNumberLength})", start, length));
 		// Something that continues the number's text: a malformed number, not a missing separator
-		if (Avail(p) && (IsWordByte(mData[p]) || mData[p] == '.' || mData[p] == '+' || mData[p] == '-'))
+		if (Avail(p))
 		{
-			let message = scope String();
-			message.Append("Unexpected ");
-			Hex.AppendCharDescription(message, mData, p, mEnd, let charLength);
-			message.AppendF(" after the number `{}`", View(start, length));
-			return .Err(Fail(.InvalidNumber, message, p, charLength));
+			if (IsWordByte(mData[p]) || mData[p] == '.' || mData[p] == '+' || mData[p] == '-')
+			{
+				let message = scope String();
+				message.Append("Unexpected ");
+				Hex.AppendCharDescription(message, mData, p, mEnd, let charLength);
+				message.AppendF(" after the number `{}`", View(start, length));
+				return .Err(Fail(.InvalidNumber, message, p, charLength));
+			}
+		}
+		else if (mInputFailed)
+		{
+			// The input failed here (I/O, a size limit): there may be more digits
+			return .Err(Fail(.UnexpectedEndOfInput, "The input ends inside a number", p, 0));
 		}
 		mToken = .Number;
 		mTokenStart = start;

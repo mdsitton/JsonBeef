@@ -206,6 +206,96 @@ static class JsonReaderTests
 		Accepts(long);
 	}
 
+	static readonly StringView[?] cDocuments = .("4611686018427387904", "-12345678901234.5678e+12", "\"a string of some length\"", "true",
+		"[1, 22, 333, 4444, 55555, 666666]", "{\"name\": \"value\", \"n\": 1234567}  ", "[]", "null \n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n");
+
+	/// A stream that fails is not a stream that ends: wherever it does, after a whole value too, the read
+	/// reports it and no number is cut short.
+	[Test]
+	public static void Stream_AFailureIsNeverTheEnd()
+	{
+		for (let text in cDocuments)
+		{
+			for (int buffer in 16...24)
+			{
+				for (int failAt in 0...text.Length)
+				{
+					for (bool json5 in bool[?](false, true))
+					{
+						var config = json5 ? JsonReadConfig.Json5 : JsonReadConfig();
+						config.StreamBufferBytes = buffer;
+						let doc = scope JsonDocument();
+						Test.Assert(doc.Read(scope JsonTestStream(text, 5, failAt), config) case .Err(let error) && error.mKind == .IoError,
+							scope $"`{text}` failing at {failAt}, buffer {buffer}");
+						// With CollectErrors the failure is still what ends the read
+						config.CollectErrors = true;
+						Test.Assert(doc.Read(scope JsonTestStream(text, 5, failAt), config) case .Err);
+						Test.Assert(doc.Errors[doc.Errors.Length - 1].mKind == .IoError);
+						config.CollectErrors = false;
+						// The tokens before it are whole
+						let reader = scope JsonReader();
+						reader.Reset(scope JsonTestStream(text, 5, failAt), config);
+						while (reader.Next() case .Ok(let token))
+						{
+							Test.Assert(token != .EndOfDocument);
+							if (token != .Number)
+								continue;
+							int end = text.IndexOf(reader.RawValue) + reader.RawValue.Length;
+							Test.Assert(end < text.Length && !JsonChar.IsDigit(text[end]) && text[end] != '.' && text[end] != 'e',
+								scope $"`{reader.RawValue}` of `{text}` failing at {failAt}, buffer {buffer}");
+						}
+					}
+					// Concatenated values: neither the end of the sequence nor two halves of a number
+					var config = JsonReadConfig();
+					config.StreamBufferBytes = buffer;
+					let sequence = scope JsonSequenceReader(.Concatenated);
+					sequence.Reset(scope JsonTestStream(text, 5, failAt), config);
+					bool failed = false;
+					while (true)
+					{
+						let next = sequence.Next();
+						failed = next case .Err;
+						if (failed || next case .Ok(false))
+							break;
+					}
+					Test.Assert(failed, scope $"concatenated `{text}` failing at {failAt}, buffer {buffer}");
+				}
+			}
+		}
+	}
+
+	/// MaxTokenBytes either lets a value through whole or fails the read.
+	[Test]
+	public static void Stream_MaxTokenBytesNeverCutsAValue()
+	{
+		for (let text in cDocuments)
+		{
+			let expected = scope JsonDocument();
+			Test.Assert(expected.Read(text) case .Ok);
+			let whole = expected.Write(.. scope String());
+			for (int buffer in 16...20)
+			{
+				for (int limit in 1...40)
+				{
+					for (bool json5 in bool[?](false, true))
+					{
+						var config = json5 ? JsonReadConfig.Json5 : JsonReadConfig();
+						config.StreamBufferBytes = buffer;
+						config.MaxTokenBytes = limit;
+						let doc = scope JsonDocument();
+						switch (doc.Read(scope JsonTestStream(text, 7), config))
+						{
+						case .Ok:
+							Test.Assert(doc.Write(.. scope String()) == whole, scope $"`{text}` with MaxTokenBytes {limit}, buffer {buffer}");
+						case .Err(let error):
+							Test.Assert(error.mKind == .ResourceLimitExceeded);
+						}
+					}
+				}
+			}
+		}
+	}
+
 	[Test]
 	public static void Stream_InvalidUtf8AfterTokens()
 	{
