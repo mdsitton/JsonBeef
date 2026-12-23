@@ -26,7 +26,10 @@ public enum JsonPatchErrorKind : uint8
 	/// @brief remove: the whole document (a patched document always has a value).
 	RemoveRoot,
 	/// @brief test: the value at `path` is not equal to `value`.
-	TestFailed
+	TestFailed,
+	/// @brief The patch makes more new values than the MaxNodes the document was read with (a few `copy`
+	/// operations can double a document each time).
+	LimitExceeded
 }
 
 /// @brief A JSON Patch error: what failed, in which operation, and where in its pointer.
@@ -64,6 +67,7 @@ public struct JsonPatchError
 		case .MoveIntoItself: output.Append("a value cannot move into itself");
 		case .RemoveRoot: output.Append("the whole document cannot be removed");
 		case .TestFailed: output.Append("the value is not equal");
+		case .LimitExceeded: output.Append("the patch makes more values than the document's MaxNodes");
 		}
 	}
 }
@@ -83,7 +87,8 @@ public static class JsonPatch
 	/// objects regardless of member order. A name used more than once in the target resolves to the
 	/// last member, as in lookups. Values are copied from the patch, which must belong to another
 	/// document. Applying keeps a copy of the node table for the rollback: the cost is linear in the
-	/// document's size.
+	/// document's size. A document read with MaxNodes takes no more new values than that from one patch
+	/// (LimitExceeded).
 	/// @param target The document to change (an empty document has no value: only `add` at `""` applies).
 	/// @param patch The patch: an array of operation objects.
 	/// @return .Ok, or the first failing operation's error.
@@ -95,9 +100,13 @@ public static class JsonPatch
 			return .Err(.(.InvalidOperation, -1, ""));
 		let checkpoint = scope JsonDocument.Checkpoint(target);
 		int index = 0;
+		int before = target.mNodes.Count;
 		for (let operation in patch.Children)
 		{
-			if (ApplyOne(target, operation, index) case .Err(let error))
+			var result = ApplyOne(target, operation, index);
+			if (result case .Ok && target.mMaxNodes > 0 && target.mNodes.Count - before > target.mMaxNodes)
+				result = .Err(.(.LimitExceeded, index, ""));
+			if (result case .Err(let error))
 			{
 				checkpoint.Restore();
 				return .Err(error);
@@ -158,14 +167,12 @@ public static class JsonPatch
 			case .Null:
 				into.RemoveMember(name);
 			case .Object:
-				var existing = into[name];
-				if (!existing.IsValid)
-					existing = into.Add(name);
+				var existing = into.SetUnchecked(name);
 				if (!existing.IsObject)
 					existing.SetObject();
 				stack.Add((existing.mId, source.mNodes[member].mFirstChild));
 			default:
-				into.Set(name).SetValue(JsonNode(source, member));
+				into.SetUnchecked(name).SetValue(JsonNode(source, member));
 			}
 		}
 	}

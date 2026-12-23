@@ -162,6 +162,8 @@ public class JsonDocument
 	internal char8* mSource;
 	internal int mSourceLength;
 	internal uint32 mRoot;
+	/// The last read's MaxNodes (0: none), which patches keep to.
+	internal int mMaxNodes;
 	/// Changes on every Clear and Read, so handles from before can tell they are stale.
 	internal uint32 mGeneration;
 	/// Member indexes of large objects, by object ID.
@@ -225,6 +227,7 @@ public class JsonDocument
 		mSource = null;
 		mSourceLength = 0;
 		mRoot = 0;
+		mMaxNodes = 0;
 		mSourceName.Clear();
 		mRanges.Clear();
 		mLineIndex.Clear();
@@ -317,12 +320,29 @@ public class JsonDocument
 	/// @return .Ok, or the first error; the document is then empty.
 	public Result<void, JsonParseError> Read(StringView text, JsonReadConfig config)
 	{
+		if (IsTooLarge(text.Length, config))
+			return FailTooLarge(text.Length, config);
 		let readerConfig = BeginRead(config);
 		StringView owned = text;
 		// Too large: the reader reports it without the copy
 		if (config.MaxInputBytes <= 0 || text.Length <= config.MaxInputBytes)
 			owned = mText.Copy(text);
 		return ReadOwned(owned, readerConfig, config);
+	}
+
+	/// Whether memory input of `length` bytes is past what the records can refer to: 32-bit offsets into
+	/// the source (positions and style: signed ones). (Input past MaxInputBytes is the reader's to report.)
+	static bool IsTooLarge(int length, JsonReadConfig config)
+	{
+		if (config.MaxInputBytes > 0 && length > config.MaxInputBytes)
+			return false;
+		return length > (config.MetadataMode == .None ? (int)uint32.MaxValue : int32.MaxValue);
+	}
+
+	Result<void, JsonParseError> FailTooLarge(int length, JsonReadConfig config)
+	{
+		let limit = config.MetadataMode == .None ? "4 GiB" : "2 GiB with positions or PreserveStyle";
+		return FailRead(InputError(.ResourceLimitExceeded, scope $"The input ({length} bytes) is larger than a document in memory can be ({limit}); JsonReader reads any size", 0, 0, 0, 0), config);
 	}
 
 	/// Reads `owned`, which lives as long as the document (in its arena).
@@ -345,7 +365,7 @@ public class JsonDocument
 		mReader.Reset(owned, readerConfig);
 		let result = Build(mReader, mReader.mBytes, true, config);
 		if (config.MetadataMode == .PreserveStyle && result case .Ok)
-			FinishStyle(config.Dialect == .Json5);
+			FinishStyle(config);
 		return EndRead(result);
 	}
 
@@ -408,6 +428,8 @@ public class JsonDocument
 		switch (ReadShell.ReadFileInto(path, config.MaxInputBytes, mText))
 		{
 		case .Ok(let owned):
+			if (IsTooLarge(owned.Length, config))
+				return FailTooLarge(owned.Length, config);
 			return ReadOwned(owned, readerConfig, config);
 		case .Err(let error):
 			return FailRead(error, config);
@@ -431,6 +453,7 @@ public class JsonDocument
 	{
 		Clear();
 		mSourceName.Set(config.SourceName);
+		mMaxNodes = config.MaxNodes;
 		var readerConfig = config;
 		readerConfig.SourceName = mSourceName;
 		if (mReader == null)
@@ -452,6 +475,16 @@ public class JsonDocument
 		return result;
 	}
 
+	/// An error of the document's own (a limit, a repeated name), which ends the read; with CollectErrors it
+	/// is the last of the list, and the read returns the first.
+	Result<void, JsonParseError> EndWith(JsonParseError error, JsonReadConfig config)
+	{
+		if (!config.CollectErrors)
+			return .Err(error);
+		AddError(error);
+		return .Err(mErrors[0]);
+	}
+
 	/// Builds the records from the reader's tokens in preorder. `viewSource`: the reader reads the
 	/// document's copy of the source, so unescaped text is a view of it; otherwise (a stream) every
 	/// string is copied into the string table.
@@ -463,6 +496,7 @@ public class JsonDocument
 		bool nameInTable = false;
 		bool hasName = false;
 		bool discard = false;
+		uint32 replaced = 0;
 		// I-JSON: no duplicates, whatever the policy
 		JsonDuplicateNames duplicates = config.IJson ? .Error : config.DuplicateNames;
 		bool positions = config.MetadataMode != .None;
@@ -494,8 +528,11 @@ public class JsonDocument
 			{
 			case .PropertyName:
 				if (config.MaxMembers > 0 && mNodes[parent].Count >= config.MaxMembers)
-					return .Err(reader.MakeError(.ResourceLimitExceeded, scope $"The object has more than MaxMembers ({config.MaxMembers}) members", core.mTokenStart, core.mTokenEnd - core.mTokenStart));
-				// (With CollectErrors a name whose value was broken is followed by the next name: dropped)
+					return EndWith(reader.MakeError(.ResourceLimitExceeded, scope $"The object has more than MaxMembers ({config.MaxMembers}) members", core.mTokenStart, core.mTokenEnd - core.mTokenStart), config);
+				// (With CollectErrors a name whose value was broken is followed by the next name: dropped, with
+				// what was to happen to the member it repeats)
+				discard = false;
+				replaced = 0;
 				hasName = true;
 				name = TextRef(core, viewSource, out nameInTable);
 				if (positions)
@@ -517,10 +554,10 @@ public class JsonDocument
 							message.Append("The member name ");
 							AppendQuoted(message, core.mValue);
 							message.Append(config.IJson ? " appears twice in this object (I-JSON, RFC 7493 §2.3)" : " appears twice in this object (JsonDuplicateNames.Error)");
-							return .Err(reader.MakeError(.DuplicateName, message, core.mTokenStart, core.mTokenEnd - core.mTokenStart));
+							return EndWith(reader.MakeError(.DuplicateName, message, core.mTokenStart, core.mTokenEnd - core.mTokenStart), config);
 						case .LastWins:
-							Unlink(existing);
-							mNodes[existing].mFlags |= .Removed;
+							// (When its value is there)
+							replaced = existing;
 						case .FirstWins:
 							discard = true;
 						default:
@@ -530,13 +567,14 @@ public class JsonDocument
 				continue;
 			case .EndObject, .EndArray:
 				if (positions)
-					mRanges[parent].mLength = (int32)(core.mTokenEnd - mRanges[parent].mOffset);
+					mRanges[parent].mLength = (int32)Math.Min(core.mTokenEnd - mRanges[parent].mOffset, int32.MaxValue);
 				if (preserve)
 					CaptureEnd(parent, core.mTokenStart, core.mTokenEnd);
 				parent = mNodes[parent].mParent;
 				parentIsObject = parent != 0 && mNodes[parent].mKind == .Object;
 				hasName = false;
 				discard = false;
+				replaced = 0;
 				continue;
 			case .EndOfDocument:
 				if (!mErrors.IsEmpty)
@@ -545,7 +583,7 @@ public class JsonDocument
 			default:
 			}
 			if (config.MaxNodes > 0 && mNodes.Count > config.MaxNodes)
-				return .Err(reader.MakeError(.ResourceLimitExceeded, scope $"The document has more than MaxNodes ({config.MaxNodes}) values", core.mTokenStart, core.mTokenEnd - core.mTokenStart));
+				return EndWith(reader.MakeError(.ResourceLimitExceeded, scope $"The document has more than MaxNodes ({config.MaxNodes}) values", core.mTokenStart, core.mTokenEnd - core.mTokenStart), config);
 			uint32 id = (uint32)mNodes.Count;
 			ref JsonNodeRecord node = ref mNodes.AddDefault();
 			node.mParent = parent;
@@ -618,6 +656,14 @@ public class JsonDocument
 				}
 				else
 				{
+					if (replaced != 0)
+					{
+						// (Its parent stays known, as a discarded one's: PreserveStyle's LeaveOutDropped)
+						Unlink(replaced);
+						mNodes[replaced].mParent = parent;
+						mNodes[replaced].mFlags |= .Removed;
+						replaced = 0;
+					}
 					// (node's Parent is set above, and the table has not grown since)
 					JsonTree.AppendFresh(mNodes.Ptr, parent, id, ref node);
 					if (parentIsObject && duplicates != .KeepAll)

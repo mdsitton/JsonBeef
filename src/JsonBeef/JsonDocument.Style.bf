@@ -55,6 +55,8 @@ extension JsonDocument
 	/// what changed.
 	internal bool mPreserve;
 	bool mSourceIsJson5;
+	/// The source may hold NaN and infinities (JSON5, AllowNonFiniteNumbers), so an edit may add one.
+	bool mSourceHasNonFinite;
 	internal List<JsonNodeStyle> mStyles = new .() ~ delete _;
 	/// The source before the root's first token (a BOM, comments) and after its value: kept when the root
 	/// is replaced.
@@ -90,6 +92,7 @@ extension JsonDocument
 		mColonText.Clear();
 		mNewLine.Clear();
 		mMultiLine = false;
+		mSourceHasNonFinite = false;
 	}
 
 	// Capture
@@ -114,11 +117,13 @@ extension JsonDocument
 	}
 
 	/// After a read: the commas and trivia between the captured tokens, and the layout of new values.
-	/// @param json5 Whether the source is JSON5, which has more whitespace and line ends.
-	internal void FinishStyle(bool json5)
+	/// @param config The read's config: JSON5 has more whitespace and line ends; a DuplicateNames policy
+	/// may have dropped members.
+	internal void FinishStyle(JsonReadConfig config)
 	{
 		mPreserve = true;
-		mSourceIsJson5 = json5;
+		mSourceIsJson5 = config.Dialect == .Json5 && !config.IJson;
+		mSourceHasNonFinite = mSourceIsJson5 || (config.AllowNonFiniteNumbers && !config.IJson);
 		if (mRoot == 0)
 			return;
 		StyleOf((uint32)mNodes.Count - 1);
@@ -160,7 +165,56 @@ extension JsonDocument
 			}
 			container.mInnerStart = previousEnd;
 		}
+		if (config.DuplicateNames != .KeepAll)
+			LeaveOutDropped();
 		DetectLayout();
+	}
+
+	/// The members a DuplicateNames policy dropped are in the source between the others: their text is left
+	/// out of what comes before the next member (or the closing brace), so that it is not written again when
+	/// something around it was edited. (An object nothing changed in is written whole, with them.)
+	void LeaveOutDropped()
+	{
+		bool any = false;
+		for (uint32 id = 1; !any && id < (uint32)mNodes.Count; id++)
+			any = mNodes[id].mFlags.HasFlag(.Removed);
+		if (!any)
+			return;
+		// Backwards through the source (records are in document order): per object, the kept member that
+		// comes next, or cTail after the last one once a dropped one was seen there
+		const uint32 cTail = uint32.MaxValue;
+		let following = new uint32[mNodes.Count];
+		defer delete following;
+		for (uint32 id = (uint32)mNodes.Count - 1; id > 0; id--)
+		{
+			uint32 parent = mNodes[id].mParent;
+			if (parent == 0)
+				continue;
+			if (!mNodes[id].mFlags.HasFlag(.Removed))
+			{
+				following[parent] = id;
+				continue;
+			}
+			ref JsonNodeStyle container = ref mStyles[parent];
+			ref JsonNodeStyle dropped = ref mStyles[id];
+			int comma = SkipTrivia(dropped.mValueEnd, container.mCloseStart);
+			bool hasComma = comma < container.mCloseStart && mSource[comma] == ',';
+			int32 end = (int32)LineTail(hasComma ? comma + 1 : dropped.mValueEnd, container.mCloseStart);
+			uint32 next = following[parent];
+			if (next == 0)
+			{
+				// The last member of the source: the comma before it separated, and was no trailing one
+				container.mFlags &= ~.TrailingComma;
+				if (hasComma)
+					container.mFlags |= .TrailingComma;
+				following[parent] = cTail;
+			}
+			if (next == 0 || next == cTail)
+				container.mInnerStart = Math.Max(container.mInnerStart, end);
+			else
+				mStyles[next].mLeadStart = Math.Max(mStyles[next].mLeadStart, end);
+			container.mFirstToken = Math.Min(container.mFirstToken, dropped.mTokenStart);
+		}
 	}
 
 	/// Past whitespace and comments from `p` (the source is valid: comments are well-formed).
@@ -693,6 +747,8 @@ extension JsonDocument
 				writer.Fail(.InvalidUtf8, "A string is not well-formed UTF-8");
 			output.Append('"');
 		case .Number:
+			if (node.mNumberKind == .NonFinite && !mSourceHasNonFinite)
+				writer.Fail(.NonFiniteNumber, "NaN and infinity are not JSON numbers (the document's source does not allow them)");
 			AppendNumber(output, id, .Plain);
 		default:
 		}

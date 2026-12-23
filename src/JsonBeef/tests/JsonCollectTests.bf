@@ -70,6 +70,48 @@ static class JsonCollectTests
 		Test.Assert(written == "{\"a\":1,\"f\":6}", written);
 	}
 
+	/// A repeated name whose value is broken: the member it repeats stays, and so do those after it.
+	[Test]
+	public static void Collect_BrokenDuplicates()
+	{
+		for (let policy in JsonDuplicateNames[](.FirstWins, .LastWins))
+		{
+			var config = Collect();
+			config.DuplicateNames = policy;
+			let doc = scope JsonDocument();
+			Test.Assert(doc.Read("{\"a\":1,\"a\":@,\"b\":2,\"c\":{\"a\":3,\"a\":tru},\"a\":}", config) case .Err);
+			let written = doc.Write(.. scope String(), .());
+			Test.Assert(written == "{\"a\":1,\"b\":2,\"c\":{\"a\":3}}", scope $"{policy}: {written}");
+		}
+	}
+
+	/// In JSON5 a broken string ends at the quote it started with.
+	[Test]
+	public static void Collect_Json5SingleQuotedStrings()
+	{
+		var config = Collect();
+		config.Dialect = .Json5;
+		let doc = scope JsonDocument();
+		Test.Assert(doc.Read("['bad \\u12 \"x', 2, {'n\\u1': '}', b: 3}, 4]", config) case .Err);
+		let written = doc.Write(.. scope String(), .());
+		Test.Assert(written == "[2,{\"b\":3},4]" && doc.Errors.Length == 2, written);
+	}
+
+	/// The document's own limits end the read as errors in the list, and the first is what Read returns.
+	[Test]
+	public static void Collect_DocumentLimits()
+	{
+		var config = Collect();
+		config.MaxNodes = 3;
+		let doc = scope JsonDocument();
+		Test.Assert(doc.Read("[1, @, 2, 3, 4]", config) case .Err(let error) && error.mKind == doc.Errors[0].mKind);
+		Test.Assert(doc.Errors.Length == 2 && doc.Errors[1].mKind == .ResourceLimitExceeded);
+		Test.Assert(doc.Read("[1, 2, 3, 4]", config) case .Err(let limit) && limit.mKind == .ResourceLimitExceeded && doc.Errors.Length == 1);
+		config.MaxNodes = 0;
+		config.DuplicateNames = .Error;
+		Test.Assert(doc.Read("{\"a\": 1, \"a\": 2}", config) case .Err(let duplicate) && duplicate.mKind == .DuplicateName && doc.Errors.Length == 1);
+	}
+
 	[Test]
 	public static void Collect_TrailingCommasAndStrayClosers()
 	{

@@ -300,6 +300,46 @@ static class JsonPatchTests
 			"{\"title\":\"Hello!\",\"author\":{\"givenName\":\"John\"},\"tags\":[\"example\"],\"content\":\"This will be unchanged\",\"phoneNumber\":\"+01-123-456-7890\"}");
 	}
 
+	/// A merge cannot fail: names and strings with unpaired surrogates (InvalidSurrogates.Wtf8) are taken as
+	/// they are, and written as their escapes again.
+	[Test]
+	public static void Merge_UnpairedSurrogates()
+	{
+		var config = JsonReadConfig();
+		config.InvalidSurrogates = .Wtf8;
+		let patch = Doc("{\"\\ud800\": 1, \"o\": {\"\\udc00\": {\"x\": \"\\ud801\"}}}", scope .(), config);
+		let doc = Doc("{\"a\": 1}", scope .());
+		JsonPatch.Merge(doc, patch.Root);
+		Test.Assert(doc.Root.Count == 3 && doc.Root["o"].FirstChild["x"].IsString);
+		let written = doc.Write(.. scope String(), .());
+		Test.Assert(written == "{\"a\":1,\"\\ud800\":1,\"o\":{\"\\udc00\":{\"x\":\"\\ud801\"}}}", written);
+		JsonPatch.Merge(doc, patch.Root);
+		Test.Assert(doc.Root.Count == 3);
+	}
+
+	/// A few copies must not make more values than the document's read allowed.
+	[Test]
+	public static void Apply_WithinMaxNodes()
+	{
+		let patch = scope String("[");
+		for (int i < 40)
+			patch.Append(i > 0 ? "," : "", "{\"op\": \"copy\", \"from\": \"\", \"path\": \"/-\"}");
+		patch.Append(']');
+		var config = JsonReadConfig();
+		config.MaxNodes = 1000;
+		let doc = Doc("[1]", scope .(), config);
+		let operations = Doc(patch, scope .());
+		Test.Assert(JsonPatch.Apply(doc, operations.Root) case .Err(let error) && error.mKind == .LimitExceeded && error.mOperation == 8);
+		Test.Assert(Compact(doc, scope .()) == "[1]");
+		// (What a patch replaces again and again does not add up)
+		let replaces = scope String("[");
+		for (int i < 900)
+			replaces.Append(i > 0 ? "," : "", "{\"op\": \"replace\", \"path\": \"/0\", \"value\": 2}");
+		replaces.Append(']');
+		Test.Assert(JsonPatch.Apply(doc, Doc(replaces, scope .()).Root) case .Ok);
+		Test.Assert(JsonPatch.Apply(doc, Doc(replaces, scope .()).Root) case .Ok);
+	}
+
 	[Test]
 	public static void Merge()
 	{

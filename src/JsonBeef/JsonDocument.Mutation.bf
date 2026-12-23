@@ -144,6 +144,12 @@ extension JsonNode
 	public JsonNode SetString(StringView value)
 	{
 		JsonDocument.CheckText(value, "SetString");
+		return SetStringUnchecked(value);
+	}
+
+	/// SetString for text that may have unpaired surrogates (InvalidSurrogates.Wtf8).
+	internal JsonNode SetStringUnchecked(StringView value)
+	{
 		SetScalar(.String, "SetString");
 		ref JsonNodeRecord node = ref mDocument.mNodes[mId];
 		node.mPayload = mDocument.AddText(value);
@@ -283,6 +289,18 @@ extension JsonNode
 		if (Kind != .Object)
 			Runtime.FatalError("JsonNode.Add(name): not an object");
 		JsonDocument.CheckText(name, "Add");
+		return AddUnchecked(name);
+	}
+
+	/// Set for a name another document holds: it may have unpaired surrogates (InvalidSurrogates.Wtf8).
+	internal JsonNode SetUnchecked(StringView name)
+	{
+		let existing = this[name];
+		return existing.IsValid ? existing : AddUnchecked(name);
+	}
+
+	JsonNode AddUnchecked(StringView name)
+	{
 		uint32 id = mDocument.NewNode(mId, .Null);
 		SetName(id, name);
 		mDocument.LinkBefore(mId, id, 0);

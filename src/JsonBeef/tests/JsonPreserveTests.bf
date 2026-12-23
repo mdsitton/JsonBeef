@@ -35,7 +35,7 @@ static class JsonPreserveTests
 			let shown = scope String(written);
 			shown.Replace("\r", "\\r");
 			shown.Replace("\n", "\\n");
-			Test.FatalError(scope $"wrote `{shown}`");
+			Test.FatalError(scope $"wrote `{shown}`, expected `{expected}`");
 		}
 	}
 
@@ -202,6 +202,59 @@ static class JsonPreserveTests
 			if (again.Read(written, JsonReadConfig.Jsonc) case .Err(let error))
 				Test.FatalError(scope $"`{input}` edited to `{written}`: {error.mMessage}");
 			Test.Assert(again.Root.ValueEquals(doc.Root), scope $"`{input}` edited to `{written}`");
+		}
+	}
+
+	/// A repeated member the read dropped is not written again next to an edit (an unedited document is
+	/// written as it was).
+	[Test]
+	public static void Edit_DroppedDuplicatesStayDropped()
+	{
+		void Check(JsonDuplicateNames policy, StringView text, StringView remove, StringView expected)
+		{
+			var config = Preserve();
+			config.DuplicateNames = policy;
+			let doc = scope JsonDocument();
+			Read(doc, text, config);
+			Expect(doc, text);
+			if (remove.IsEmpty)
+				doc.Root.Set("new").SetNumber((int64)9);
+			else
+				doc.Root[remove].Remove();
+			Expect(doc, expected);
+		}
+		Check(.LastWins, "{\"a\":1,\"b\":2,\"a\":3}", "a", "{\"b\":2}");
+		Check(.LastWins, "{\"a\":1,\"b\":2,\"a\":3}", "b", "{\"a\":3}");
+		Check(.LastWins, "{\"a\":1,\"b\":2,\"a\":3}", "", "{\"b\":2,\"a\":3,\"new\":9}");
+		Check(.LastWins, "{\"a\":{\"x\":[1]},\"a\":2,\"a\":3}", "", "{\"a\":3,\"new\":9}");
+		Check(.FirstWins, "{\"a\":1,\"b\":2,\"a\":3}", "a", "{\"b\":2}");
+		Check(.FirstWins, "{\"a\":1,\"b\":2,\"a\":3}", "b", "{\"a\":1}");
+		Check(.FirstWins, "{\"a\":1,\"a\":2,\"b\":2,\"a\":3,\"a\":4}", "", "{\"a\":1,\"b\":2,\"new\":9}");
+		Check(.LastWins, "{\n  \"a\": 1, // old\n  \"b\": 2,\n  \"a\": 3 // new\n}", "b", "{\n  \"a\": 3 // new\n}");
+		Check(.FirstWins, "{\n  \"a\": 1, // first\n  \"b\": 2,\n  \"a\": 3, // again\n}", "b", "{\n  \"a\": 1, // first\n}");
+	}
+
+	/// A NaN or infinity copied into a document that cannot hold one is an error of the write.
+	[Test]
+	public static void Write_NonFiniteNumbers()
+	{
+		let source = scope JsonDocument();
+		var config = JsonReadConfig();
+		config.AllowNonFiniteNumbers = true;
+		Read(source, "[NaN, -Infinity]", config);
+		let doc = scope JsonDocument();
+		Read(doc, "{\"a\": 1}", Preserve());
+		doc.Root["a"].SetValue(source.Root[0]);
+		Test.Assert(doc.Write(scope String()) case .Err(let error) && error.mKind == .NonFiniteNumber);
+		// One that has them already may get more
+		for (let allows in bool[](true, false))
+		{
+			var lenient = allows ? Preserve() : JsonReadConfig.Json5;
+			lenient.MetadataMode = .PreserveStyle;
+			lenient.AllowNonFiniteNumbers = allows;
+			Read(doc, "{\"a\": 1, \"b\": NaN}", lenient);
+			doc.Root["a"].SetValue(source.Root[1]);
+			Expect(doc, "{\"a\": -Infinity, \"b\": NaN}");
 		}
 	}
 

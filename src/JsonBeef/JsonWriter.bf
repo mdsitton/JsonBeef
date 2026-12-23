@@ -198,7 +198,7 @@ public class JsonWriter
 				Fail(.InvalidStructure, "Finish: an array or object is still open");
 			else if (!mRootWritten)
 				Fail(.InvalidStructure, "Finish: nothing was written (a document holds one value)");
-			else if (mOptions.FinalNewline)
+			else if (mOptions.FinalNewline && !mOptions.Canonical)
 				mOutput.Append(mOptions.NewLine);
 		}
 		if (mFailed)
