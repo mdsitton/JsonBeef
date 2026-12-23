@@ -37,7 +37,9 @@ namespace JsonBeef;
 /// `null` sets a String, object, List, Dictionary or `T?` field to null and is an error for the others.
 /// A String, object, List or Dictionary field that is null when read gets a new instance, which the
 /// object then owns (declare such fields with `~ delete _` or a container delete); an existing List or
-/// Dictionary is emptied first, its items deleted.
+/// Dictionary is emptied first, its items deleted. A struct has no destructor: what a read made in it is
+/// deleted by its generated `JsonRelease()`, which reads call for the List items, Dictionary values and
+/// `T?` they replace; the owner of a struct, or of a container of them, calls it at the end.
 ///
 /// Polymorphism: a base class with a Discriminator has its subclasses (the visible [JsonObject] ones)
 /// read and written with that member first: `{"kind": "circle", "r": 2}`, each subclass named by its

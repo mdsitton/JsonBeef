@@ -135,6 +135,39 @@ class TestPeople
 	public TestPerson? one ~ { if (_.HasValue) delete _.Value.name; };
 }
 
+/// Structs in every place that can hold one, freed by their generated JsonRelease
+[JsonObject]
+struct TestTeam
+{
+	public String title;
+	public TestPerson lead;
+	public TestPerson? deputy;
+	public List<TestPerson> members;
+	public Dictionary<String, TestPerson> byRole;
+	public Dictionary<int32, TestPerson?> byNumber;
+	public List<List<TestPerson>> groups;
+	public List<TestTeam> sub;
+	public TestCircle badge;
+}
+
+[JsonObject]
+class TestTeams
+{
+	public TestTeam main ~ _.JsonRelease();
+	public TestTeam? second ~ { if (_.HasValue) _.Value.JsonRelease(); };
+	public Dictionary<String, TestTeam> others ~ { if (_ != null) { for (let entry in _) { delete entry.key; entry.value.JsonRelease(); } delete _; } };
+}
+
+[AllowDuplicates]
+enum TestPort { Web = 80, Http = 80, Tls = 443 }
+
+[JsonObject]
+class TestPorts
+{
+	public TestPort port;
+	public Dictionary<TestPort, TestPort> map ~ delete _;
+}
+
 // Polymorphism
 
 [JsonObject(Discriminator = "kind")]
@@ -492,6 +525,87 @@ static class JsonObjectTests
 		let config2 = scope TestConfig();
 		ExpectOk(JsonSerializer.Read("{\"id\": \"a\", \"id\": \"b\", \"groups\": {\"k\": [], \"k\": [1]}, \"poolSize\": 2}", config2, first));
 		Test.Assert(config2.Id == "a" && config2.Groups["k"].IsEmpty && config2.PoolSize == 2);
+	}
+
+	/// Structs that hold something, read over one another in every place, also by a repeated member and by
+	/// reads that fail at each token (leaks and double frees show under LeakSanitizer and in Debug).
+	[Test]
+	public static void Structs_ReadAgain()
+	{
+		static void Team(String output, StringView name, int depth)
+		{
+			void Person(StringView of) => output.AppendF("{{\"name\": \"{} of {}, a name long enough for the heap\", \"age\": 3}}", of, name);
+			output.AppendF("{{\"title\": \"the title of {}, long enough for the heap\", \"lead\": ", name);
+			Person("the lead");
+			output.Append(", \"deputy\": ");
+			Person("the deputy");
+			output.Append(", \"members\": [");
+			Person("one");
+			output.Append(", ");
+			Person("two");
+			output.Append("], \"byRole\": {\"first\": ");
+			Person("a role");
+			output.Append(", \"first\": ");
+			Person("the same role");
+			output.Append("}, \"byNumber\": {\"1\": ");
+			Person("a number");
+			output.Append(", \"1\": null, \"1\": ");
+			Person("the same number");
+			output.Append(", \"2\": null}, \"groups\": [[");
+			Person("a group");
+			output.Append("], []], \"badge\": {\"kind\": \"circle\", \"id\": \"a badge's name long enough for the heap\", \"r\": 1}, \"sub\": ");
+			if (depth == 0)
+				output.Append("null}");
+			else
+			{
+				output.Append('[');
+				Team(output, scope $"{name}'s sub", depth - 1);
+				output.Append("]}");
+			}
+		}
+		let text = scope String("{\"main\": ");
+		Team(text, "main", 2);
+		text.Append(", \"second\": ");
+		Team(text, "second", 1);
+		text.Append(", \"others\": {\"a\": ");
+		Team(text, "a", 1);
+		text.Append(", \"a\": ");
+		Team(text, "the second a", 1);
+		text.Append("}, \"second\": ");
+		Team(text, "the last second", 0);
+		text.Append(", \"main\": ");
+		Team(text, "the last main", 0);
+		text.Append('}');
+		var config = JsonReadConfig();
+		config.DuplicateNames = .LastWins;
+		let teams = scope TestTeams();
+		for (int i < 3)
+		{
+			ExpectOk(JsonSerializer.Read(text, teams, config));
+			Test.Assert(teams.main.lead.name.StartsWith("the lead of the last main") && teams.main.sub == null);
+			Test.Assert(teams.second.Value.deputy.Value.name.StartsWith("the deputy of the last second"));
+			Test.Assert(teams.main.byRole["first"].name.StartsWith("the same role") && teams.main.byNumber[1].Value.name.StartsWith("the same number"));
+			Test.Assert(teams.others["a"].sub[0].title.StartsWith("the title of the second a's sub"));
+		}
+		// The same into an object that is not empty, stopped after every 7th byte
+		for (int length = 0; length < text.Length; length += 7)
+			Test.Assert(JsonSerializer.Read(text.Substring(0, length), teams, config) case .Err);
+		ExpectOk(JsonSerializer.Read(text, teams, config));
+		ExpectOk(JsonSerializer.Read("{\"main\": {\"deputy\": null, \"members\": null, \"byRole\": {}, \"byNumber\": null, \"groups\": []}, \"second\": null, \"others\": null}", teams, config));
+		Test.Assert(!teams.second.HasValue && teams.others == null && teams.main.byRole.Count == 0);
+	}
+
+	/// Two cases of one value: both names are read, the first is written.
+	[Test]
+	public static void Enums_WithRepeatedValues()
+	{
+		let ports = scope TestPorts();
+		ExpectOk(JsonSerializer.Read("{\"port\": \"Http\", \"map\": {\"Http\": \"Tls\"}}", ports));
+		Test.Assert(ports.port == .Web && ports.map[.Web] == .Tls);
+		Test.Assert(Write(ports, .. scope .()) == "{\"port\":\"Web\",\"map\":{\"Web\":\"Tls\"}}");
+		let doc = scope JsonDocument();
+		Test.Assert(ports.JsonWrite(doc.CreateRoot()) case .Ok);
+		Test.Assert(doc.Write(.. scope .()) == "{\"port\":\"Web\",\"map\":{\"Web\":\"Tls\"}}");
 	}
 
 	[Test]

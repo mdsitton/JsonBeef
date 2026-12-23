@@ -24,6 +24,8 @@ public static class JsonSerializerCodeGen
 	/// The entry FormatCore's MappingDriver puts into every [JsonObject] type: the bodies are mixed in
 	/// through it, so their planning runs with the user's project as "current".
 	const String cEntry = "JsonGen_";
+	/// The generated method of a struct that deletes what it holds (ValueSpec.mRelease).
+	const String cRelease = "JsonRelease";
 
 	/// Code being written (FormatCore's CodeWriter): an error leaving a nested value gets its JSON
 	/// Pointer through JsonBind.AtMember and AtIndex.
@@ -84,6 +86,14 @@ public static class JsonSerializerCodeGen
 		code.AppendF("}}\npublic {}Result<void, JsonBeef.JsonWriteError> JsonWrite(JsonBeef.JsonNode _node)\n{{\n", modifier);
 		AppendBody(code, open, 2, "\treturn .Ok;\n");
 		code.Append("}\n");
+		if (type.IsValueType)
+		{
+			// A struct has no destructor: what a read made in it is deleted by this, which reads call for the
+			// items and values they replace, and the owner of a struct (or of a List of them) calls
+			code.AppendF("public void {}()\n{{\n", cRelease);
+			AppendBody(code, open, 4, "");
+			code.Append("}\n");
+		}
 		if (attribute.ShowGenerated)
 		{
 			bool hides = false;
@@ -110,7 +120,7 @@ public static class JsonSerializerCodeGen
 	/// the entry in `type` (FormatCore's MappingDriver: lookups then see the user's project).
 	/// @param type The [JsonObject] type.
 	/// @param part 0: JsonRead(JsonReader), 1: JsonWrite(JsonWriter), 2: JsonWrite(JsonNode), 3: the
-	/// JsonGeneratedSource getter (`return "<the code of parts 0-2>";`).
+	/// JsonGeneratedSource getter (`return "<the code of parts 0-2>";`), 4: JsonRelease (structs).
 	/// @param args Unused (the driver's argument text).
 	/// @return The code.
 	[Comptime]
@@ -130,6 +140,7 @@ public static class JsonSerializerCodeGen
 		{
 		case 0: EmitRead(e, type, plan, attribute);
 		case 1: EmitWrite(e, plan, attribute);
+		case 4: EmitRelease(e, plan);
 		default: EmitWriteNode(e, plan, attribute);
 		}
 		return new String(e.mCode);
@@ -150,6 +161,16 @@ public static class JsonSerializerCodeGen
 		Literal.Append(code, all);
 		code.Append(';');
 		return code;
+	}
+
+	/// A struct's JsonRelease: deletes what its fields hold.
+	[Comptime]
+	static void EmitRelease(Emitter e, TypePlan plan)
+	{
+		// (What the emitters test; there is no allocator to leave it to)
+		e.mCode.Append("\tSystem.ITypedAllocator _alloc = null;\n");
+		for (let field in plan.mFields)
+			Ownership.EmitDeleteOwned(e.mCode, "\t", field.mSpec, scope $"this.{field.mField.Name}");
 	}
 
 	// Reading
@@ -334,6 +355,12 @@ public static class JsonSerializerCodeGen
 				code.AppendF("{}}}\n", indent);
 			}
 		case .Nullable:
+			if (!existing.IsEmpty && spec.NeedsDelete)
+			{
+				// A struct that holds something: its old value goes first (the new one is always another)
+				Ownership.EmitDeleteOwned(code, indent, spec, existing);
+				Assign(code, indent, assign, "null");
+			}
 			code.AppendF("{}if (_rd.TokenType == .Null)\n", indent);
 			Assign(code, inner, assign, "null");
 			code.AppendF("{}else\n{}{{\n", indent, indent);
@@ -620,7 +647,6 @@ public static class JsonSerializerCodeGen
 		code.AppendF("{0}\tbreak;\n{0}}}\n", body);
 		let valueName = spec.mItem.mType.GetFullName(.. scope .());
 		code.AppendF("{}{}* {} = null;\n", body, valueName, valuePtr);
-		bool ownsValues = spec.mItem.NeedsDelete;
 		let addedKey = e.Local("kp", .. scope .());
 		let addedValue = e.Local("ap", .. scope .());
 		if (spec.mKeyKind == .String)
@@ -675,12 +701,7 @@ public static class JsonSerializerCodeGen
 		code.AppendF("{0}\tcase .Skip:\n{0}\t\tif (!JsonBeef.JsonBind.Value(_rd) || !JsonBeef.JsonBind.Skip(_rd))\n", body);
 		e.ReturnBind(scope $"{body}\t\t\t");
 		code.AppendF("{0}\t\tcontinue;\n{0}\tcase .Read:\n", body);
-		if (ownsValues)
-		{
-			code.AppendF("{0}\t\tif (_alloc == null && *{1} != null)\n{0}\t\t{{\n", body, valuePtr);
-			Ownership.EmitDelete(code, scope $"{body}\t\t\t", spec.mItem, scope $"(*{valuePtr})");
-			code.AppendF("{0}\t\t}}\n", body);
-		}
+		Ownership.EmitDeleteOwned(code, scope $"{body}\t\t", spec.mItem, scope $"(*{valuePtr})");
 		code.AppendF("{0}\t}}\n{0}}}\n{0}*{1} = default;\n{0}if (!JsonBeef.JsonBind.Value(_rd))\n", body, valuePtr);
 		e.ReturnBind(scope $"{body}\t");
 		e.mPath.Add(new .(false, keyText));
@@ -759,7 +780,7 @@ public static class JsonSerializerCodeGen
 				code.AppendF("{}switch ({})\n{}{{\n", indent, value, indent);
 				for (let field in spec.mType.GetFields())
 				{
-					if (field.IsEnumCase)
+					if (field.IsEnumCase && !EnumEmit.RepeatsAValue(spec.mType, field))
 						code.AppendF("{}case .{}: _w.WriteString({});\n", indent, field.Name, Literal.Append(.. scope .(), Naming.Apply(field.Name, CaseNaming(e), .. scope .())));
 				}
 				code.AppendF("{}default: JsonBeef.JsonBind.InvalidEnum(_w, {}, (int64){});\n{}}}\n", indent, Literal.Append(.. scope .(), typeName), value, indent);
@@ -811,7 +832,7 @@ public static class JsonSerializerCodeGen
 			code.AppendF("{}StringView {};\n{}switch ({})\n{}{{\n", indent, local, indent, key, indent);
 			for (let field in spec.mKeyType.GetFields())
 			{
-				if (field.IsEnumCase)
+				if (field.IsEnumCase && !EnumEmit.RepeatsAValue(spec.mKeyType, field))
 					code.AppendF("{}case .{}: {} = {};\n", indent, field.Name, local, Literal.Append(.. scope .(), Naming.Apply(field.Name, CaseNaming(e), .. scope .())));
 			}
 			if (writer)
@@ -890,7 +911,7 @@ public static class JsonSerializerCodeGen
 				code.AppendF("{}switch ({})\n{}{{\n", indent, value, indent);
 				for (let field in spec.mType.GetFields())
 				{
-					if (field.IsEnumCase)
+					if (field.IsEnumCase && !EnumEmit.RepeatsAValue(spec.mType, field))
 						code.AppendF("{}case .{}: JsonBeef.JsonBind.SetText({}, {});\n", indent, field.Name, node, Literal.Append(.. scope .(), Naming.Apply(field.Name, CaseNaming(e), .. scope .())));
 				}
 				code.AppendF("{}default: return .Err(JsonBeef.JsonBind.InvalidEnumError({}, (int64){}));\n{}}}\n", indent, Literal.Append(.. scope .(), typeName), value, indent);

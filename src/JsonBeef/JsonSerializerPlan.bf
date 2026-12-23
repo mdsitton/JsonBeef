@@ -190,9 +190,32 @@ extension JsonSerializerCodeGen
 				if (!spec.mPolymorphic && type.IsAbstract)
 					Fail(ownerName, fieldName, scope $"{type.GetFullName(.. scope .())} is abstract: reading cannot create one. Give it a Discriminator ([JsonObject(Discriminator = \"kind\")]) so that its subtypes are read, or use a converter");
 			}
+			else if (Owns(type, false))
+				spec.mRelease = new .(cRelease);
 		default:
 		}
 		return spec;
+	}
+
+	/// Whether a value of `type` holds what a read creates, to delete when it is replaced: a class, a String
+	/// or a container, or a [JsonObject] struct (or `T?` of one) with a field that does (not one a
+	/// converter reads).
+	[Comptime]
+	static bool Owns(Type type, bool converted)
+	{
+		if (!type.IsValueType)
+			return true;
+		let value = TypeShapes.NullableValue(type);
+		if (value != null)
+			return Owns(value, converted);
+		if (converted || !type.HasCustomAttribute<JsonObjectAttribute>() || FindRegisteredConverter(type) != null)
+			return false;
+		for (let field in type.GetFields())
+		{
+			if (IsSerialized(type, field) && Owns(field.FieldType, field.HasCustomAttribute<JsonUseConverterAttribute>()))
+				return true;
+		}
+		return false;
 	}
 
 	[Comptime]
