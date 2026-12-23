@@ -155,7 +155,8 @@ machine, comments and trailing commas, and swaps in its own token readers where 
 - **Member names**: either quote, or an ECMAScript 5.1 identifier (`$`, `_`, letters, then digits,
   marks, connector punctuation, ZWNJ, ZWJ; `\uXXXX` escapes of those), from range tables generated
   from Unicode 16.0 (`JsonIdentifierTables.bf`, `tests/tools/gen-json5-tables.py`).
-- **Numbers**: signs, `.5`, `5.`, hexadecimal integers of any length, `Infinity` and `NaN` with
+- **Numbers**: signs, `.5`, `5.`, hexadecimal integers (beyond 64 bits up to `MaxHexDigits`, 4,096 by
+  default, as converting one to decimal takes time quadratic in its length), `Infinity` and `NaN` with
   signs; no leading zeros. A token's `RawValue` is what was written and its `StringValue` the JSON
   number it is (`0x1F` → `31`, `.5` → `0.5`, `5.` → `5.0`, hex beyond 64 bits converted to decimal):
   conversions and documents use that text, so nothing downstream sees JSON5 syntax. `ValueIsEscaped`
@@ -614,6 +615,9 @@ The generated `JsonRead` is one loop over the object's members:
   emptied (what it owns deleted, nested containers too) and refilled; a new object is handed to its
   owner before it is read, so an error leaves nothing unowned. An allocator, when given, makes every
   new object and nothing is deleted.
+- **Structs that own something** (a String, a List, another such struct) get a generated
+  `JsonRelease()`: a struct has no destructor, so a List, a Dictionary, a `T?` or a repeated member
+  calls it for what a read replaces (`ValueSpec.mRelease`). Whoever holds the struct last calls it.
 - **Error paths**: an error leaving a nested value gets the member name or index put in front of
   `JsonParseError.mPath` (a JSON Pointer), built only on the way out, so success pays nothing for it:
   `config.json:3:12: /servers/1/port: Expected an integer, found the string "80"`.
