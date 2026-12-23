@@ -345,7 +345,7 @@ public class JsonDocument
 		mReader.Reset(owned, readerConfig);
 		let result = Build(mReader, mReader.mBytes, true, config);
 		if (config.MetadataMode == .PreserveStyle && result case .Ok)
-			FinishStyle();
+			FinishStyle(config.Dialect == .Json5);
 		return EndRead(result);
 	}
 

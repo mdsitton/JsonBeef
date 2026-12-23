@@ -54,6 +54,7 @@ extension JsonDocument
 	/// PreserveStyle: the document was read keeping its source; Write gives it back, regenerating only
 	/// what changed.
 	internal bool mPreserve;
+	bool mSourceIsJson5;
 	internal List<JsonNodeStyle> mStyles = new .() ~ delete _;
 	/// The source before the root's first token (a BOM, comments) and after its value: kept when the root
 	/// is replaced.
@@ -113,9 +114,11 @@ extension JsonDocument
 	}
 
 	/// After a read: the commas and trivia between the captured tokens, and the layout of new values.
-	internal void FinishStyle()
+	/// @param json5 Whether the source is JSON5, which has more whitespace and line ends.
+	internal void FinishStyle(bool json5)
 	{
 		mPreserve = true;
+		mSourceIsJson5 = json5;
 		if (mRoot == 0)
 			return;
 		StyleOf((uint32)mNodes.Count - 1);
@@ -167,13 +170,13 @@ extension JsonDocument
 		while (p < end)
 		{
 			char8 c = mSource[p];
+			int space = mSourceIsJson5 ? JsonChar.Json5SpaceLength(mSource + p, end - p) : 0;
 			if (JsonChar.IsSpace(c))
 				p++;
+			else if (space > 0)
+				p += space;
 			else if (c == '/' && p + 1 < end && mSource[p + 1] == '/')
-			{
-				while (p < end && mSource[p] != '\n' && mSource[p] != '\r')
-					p++;
-			}
+				p = LineEnd(p, end);
 			else if (c == '/' && p + 1 < end && mSource[p + 1] == '*')
 			{
 				p += 2;
@@ -185,6 +188,51 @@ extension JsonDocument
 				break;
 		}
 		return Math.Min(p, end);
+	}
+
+	/// Where the line `p` is on ends, before its line break (`end` when it has none before that).
+	int LineEnd(int p, int end)
+	{
+		var p;
+		while (p < end && !JsonChar.IsLineEnd(mSource + p, end - p, mSourceIsJson5))
+			p++;
+		return p;
+	}
+
+	/// Whether what WriteAfter keeps after child `id` ends inside a `//` comment (LineTail stops at the
+	/// comment's end, before its line break, so one there is the last thing in it).
+	bool EndsInLineComment(uint32 id)
+	{
+		if (!IsCaptured(id))
+			return false;
+		ref JsonNodeStyle style = ref mStyles[id];
+		int p = style.mCommaPos >= 0 ? style.mCommaPos + 1 : style.mValueEnd;
+		while (p + 1 < style.mAfterEnd)
+		{
+			if (mSource[p] == '/' && mSource[p + 1] == '/')
+				return true;
+			if (mSource[p] == '/' && mSource[p + 1] == '*')
+			{
+				p += 2;
+				while (p + 1 < style.mAfterEnd && !(mSource[p] == '*' && mSource[p + 1] == '/'))
+					p++;
+				p += 2;
+			}
+			else
+				p++;
+		}
+		return false;
+	}
+
+	/// Ends the `//` comment the output had up to `mark` (-1: none) when what was written after it does
+	/// not start with a line break: an edit took away the sibling or the layout that had it.
+	void EndLineComment(String output, int mark, uint32 container)
+	{
+		if (mark < 0 || JsonChar.IsLineEnd(output.Ptr + mark, output.Length - mark, mSourceIsJson5))
+			return;
+		let lineBreak = scope String(mNewLine);
+		IndentOf(container, lineBreak);
+		output.Insert(mark, lineBreak);
 	}
 
 	/// The line tail after a value (its comma, if any, before `p`): the comments on the rest of its
@@ -199,14 +247,16 @@ extension JsonDocument
 		{
 			while (q < end && (mSource[q] == ' ' || mSource[q] == '\t'))
 				q++;
-			if (q >= end || mSource[q] == '\n' || mSource[q] == '\r')
+			if (q >= end || JsonChar.IsLineEnd(mSource + q, end - q, mSourceIsJson5))
 				return q;
-			if (mSource[q] == '/' && q + 1 < end && mSource[q + 1] == '/')
+			int space = mSourceIsJson5 ? JsonChar.Json5SpaceLength(mSource + q, end - q) : 0;
+			if (space > 0)
 			{
-				while (q < end && mSource[q] != '\n' && mSource[q] != '\r')
-					q++;
-				return q;
+				q += space;
+				continue;
 			}
+			if (mSource[q] == '/' && q + 1 < end && mSource[q + 1] == '/')
+				return LineEnd(q, end);
 			if (mSource[q] == '/' && q + 1 < end && mSource[q + 1] == '*')
 			{
 				int r = q + 2;
@@ -389,6 +439,8 @@ extension JsonDocument
 			output.Append(mSource, mDocLeadEnd);
 		// Containers being written piece by piece
 		let open = scope List<uint32>();
+		// Where the output ends inside a kept `//` comment, whose line break is still to come; or -1
+		int comment = -1;
 		uint32 id = mRoot;
 		while (true)
 		{
@@ -422,6 +474,8 @@ extension JsonDocument
 				if (descend && open.Back == done)
 				{
 					WriteClose(output, done);
+					EndLineComment(output, comment, done);
+					comment = -1;
 					open.PopBack();
 					descend = false;
 				}
@@ -435,9 +489,12 @@ extension JsonDocument
 				}
 				uint32 sibling = mNodes[done].mNext;
 				WriteAfter(output, done, sibling != 0);
+				comment = EndsInLineComment(done) ? output.Length : -1;
 				if (sibling != 0)
 				{
 					WriteBefore(output, sibling);
+					EndLineComment(output, comment, mNodes[done].mParent);
+					comment = -1;
 					id = sibling;
 					break;
 				}

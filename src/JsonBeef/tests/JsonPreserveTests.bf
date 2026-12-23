@@ -96,6 +96,115 @@ static class JsonPreserveTests
 		Expect(doc, "{\n}");
 	}
 
+	/// A `//` comment kept at the end of what is written needs its line break: the edits here take away
+	/// what had it (the next sibling, or the layout before the bracket).
+	[Test]
+	public static void Edit_NextToALineComment()
+	{
+		let doc = scope JsonDocument();
+		Read(doc, "[1, // c\n 2]", Preserve());
+		doc.Root[1].Remove();
+		Expect(doc, "[1 // c\n]");
+		Read(doc, "[1, // c\n 2, 3]", Preserve());
+		doc.Root[1].Remove();
+		Expect(doc, "[1, // c\n 3]");
+		Read(doc, "[1 // c\n]", Preserve());
+		doc.Root.Add().SetNumber((int64)2);
+		Expect(doc, "[1, // c\n 2\n]");
+		Read(doc, "{\r\n  \"k\": {\"a\": 1, // first\r\n    \"b\": 2}\r\n}", Preserve());
+		doc.Root["k"]["b"].Remove();
+		Expect(doc, "{\r\n  \"k\": {\"a\": 1 // first\r\n  }\r\n}");
+		Read(doc, "{\"a\": 1, // first\n \"b\": 2, \"c\": 3}", Preserve());
+		doc.Root["b"].Remove();
+		Expect(doc, "{\"a\": 1, // first\n \"c\": 3}");
+		// (A `//` in a string or a block comment is not one)
+		Read(doc, "[\"//\", /* // */ 2, 3]", Preserve());
+		doc.Root[1].Remove();
+		Expect(doc, "[\"//\", /* // */ 3]");
+	}
+
+	/// JSON5's other spaces and line terminators are trivia too.
+	[Test]
+	public static void Edit_Json5Trivia()
+	{
+		var config = JsonReadConfig.Json5;
+		config.MetadataMode = .PreserveStyle;
+		let doc = scope JsonDocument();
+		for (let space in StringView[]("\u{A0}", "\x0C", "\x0B", "\u{FEFF}", "\u{3000}", "\u{2028}", " \u{2029} "))
+		{
+			for (let index in int[](0, 1))
+			{
+				Read(doc, scope $"[1{space},{space}2{space}]", config);
+				Expect(doc, scope $"[1{space},{space}2{space}]");
+				doc.Root[index].SetNumber((int64)9);
+				Expect(doc, index == 0 ? scope $"[9{space},{space}2{space}]" : scope $"[1{space},{space}9{space}]");
+			}
+		}
+		// U+2028 ends a line comment in JSON5, not in JSONC
+		Read(doc, "[1, // c\u{2028} 2]", config);
+		doc.Root[0].SetNumber((int64)9);
+		Expect(doc, "[9, // c\u{2028} 2]");
+		Read(doc, "[1 // c\u{2028} 2]\n, 3]", Preserve());
+		doc.Root[0].SetNumber((int64)9);
+		Expect(doc, "[9 // c\u{2028} 2]\n, 3]");
+	}
+
+	/// Random edits of commented documents, in every layout: what is written reads back as the document.
+	[Test]
+	public static void Edit_RandomNextToComments()
+	{
+		StringView[?] gaps = .("", " ", "\n", "\n  ", " // c\n", "// c\r\n  ", " /* b */ ", "/* // */", " /* b\n */ // c\n");
+		let random = scope Random(99);
+		let input = scope String();
+		for (int round < 3000)
+		{
+			input.Clear();
+			bool object = random.Next(2) == 0;
+			input.Append(object ? '{' : '[');
+			int count = random.Next(5);
+			for (int i < count)
+			{
+				input.Append(gaps[random.Next(gaps.Count)]);
+				if (object)
+					input.AppendF("\"k{}\"{}:{}", i, gaps[random.Next(gaps.Count)], gaps[random.Next(gaps.Count)]);
+				if (random.Next(4) == 0)
+					input.Append(object ? "{ \"n\": 1 // in\n }" : "[ 1 // in\n , 2 ]");
+				else
+					input.AppendF("{}", i);
+				input.Append(gaps[random.Next(gaps.Count)]);
+				if (i < count - 1 || random.Next(3) == 0)
+					input.Append(',');
+			}
+			input.Append(gaps[random.Next(gaps.Count)]);
+			input.Append(object ? '}' : ']');
+			let doc = scope JsonDocument();
+			Read(doc, input, Preserve());
+			Expect(doc, input);
+			for (int edit < 1 + random.Next(4))
+			{
+				let inner = doc.Root.Count > 0 ? doc.Root[random.Next(doc.Root.Count)] : doc.Root;
+				let target = (inner.IsObject || inner.IsArray) && random.Next(2) == 0 ? inner : doc.Root;
+				if (target.Count > 0 && random.Next(3) != 0)
+				{
+					let child = target[random.Next(target.Count)];
+					if (random.Next(2) == 0)
+						child.Remove();
+					else
+						child.SetNumber((int64)-1);
+				}
+				else if (target.IsObject)
+					target.Add(scope $"new{round}_{edit}").SetBool(true);
+				else
+					target.Add().SetBool(true);
+			}
+			let written = Written(doc, scope .());
+			let again = scope JsonDocument();
+			if (again.Read(written, JsonReadConfig.Jsonc) case .Err(let error))
+				Test.FatalError(scope $"`{input}` edited to `{written}`: {error.mMessage}");
+			Test.Assert(again.Root.ValueEquals(doc.Root), scope $"`{input}` edited to `{written}`");
+		}
+	}
+
 	[Test]
 	public static void Edit_AddFollowsTheSiblings()
 	{
