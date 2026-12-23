@@ -167,10 +167,12 @@ public static class JsonSerializerCodeGen
 	[Comptime]
 	static void EmitRelease(Emitter e, TypePlan plan)
 	{
-		// (What the emitters test; there is no allocator to leave it to)
-		e.mCode.Append("\tSystem.ITypedAllocator _alloc = null;\n");
+		let code = scope String();
 		for (let field in plan.mFields)
-			Ownership.EmitDeleteOwned(e.mCode, "\t", field.mSpec, scope $"this.{field.mField.Name}");
+			Ownership.EmitDeleteOwned(code, "\t", field.mSpec, scope $"this.{field.mField.Name}");
+		// (_alloc is what the emitters test; there is no allocator to leave it to)
+		if (!code.IsEmpty)
+			e.mCode..Append("\tSystem.ITypedAllocator _alloc = null;\n")..Append(code);
 	}
 
 	// Reading
