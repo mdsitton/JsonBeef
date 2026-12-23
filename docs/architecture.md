@@ -453,6 +453,7 @@ item 4); a lookup scans from the last member back, so the last duplicate wins. A
 16 members gets a `JsonMemberIndex` on its first lookup: open addressing, at most half full, each slot
 the member's ID and its name's 32-bit hash, the hash seeded per process (a time and address mix
 through splitmix64) so colliding names cannot be prepared in advance; a name maps to its last member.
+Members appended in code are added to the index; any other change drops it (the next lookup builds it).
 The other policies act while building: `Error` fails at the second name (located at it), `LastWins`
 unlinks the earlier member, `FirstWins` reads the later value and leaves it unlinked (`Removed`);
 past 16 members the index answers the duplicate checks and is kept up to date as members are appended.
@@ -541,7 +542,10 @@ comments, trailing commas, number and string spellings). Changes are marked (`Va
 piece by piece, its unchanged children still as their source. A changed scalar is regenerated in its
 place, a renamed member keeps its value's spelling; commas follow the children that remain: a member
 that becomes the last loses its comma (its end-of-line comment stays), one that stops being last gains
-one (before its comment), and a container written with a trailing comma keeps one. A new value takes
+one (before its comment), and a container written with a trailing comma keeps one. A kept `//` comment
+whose line break went with what followed it (a removed sibling, or a new value on one line) gets one
+(`EndLineComment`): only a line tail can end inside a comment. In a JSON5 source the trivia includes
+JSON5's other spaces, and U+2028 and U+2029 end a line (`JsonChar.IsLineEnd`). A new value takes
 the line break and indentation of a sibling (or, in a container on one line, the blanks a sibling
 followed a comma with), a first child the layout the container's first child had; with no sibling to
 follow, its own line one indentation unit in, when the document (or the empty container, `[\n]`) is on
