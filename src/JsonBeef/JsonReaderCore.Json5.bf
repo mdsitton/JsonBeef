@@ -330,8 +330,17 @@ extension JsonReaderCore<TCursor> where TCursor : IInputCursor
 
 	// Numbers
 
+	/// The MaxNumberLength error for the number at `start` that ends at `end`, if it is too long.
+	Result<void, JsonFailure> CheckNumberLength(int start, int end)
+	{
+		int length = end - start;
+		if (mConfig.MaxNumberLength > 0 && length > mConfig.MaxNumberLength)
+			return .Err(Fail(.ResourceLimitExceeded, scope $"The number ({length} bytes) exceeds MaxNumberLength ({mConfig.MaxNumberLength})", start, length));
+		return .Ok;
+	}
+
 	/// A JSON5 number at mPos (J5 §6): an optional sign, then `Infinity`, `NaN`, a hexadecimal integer
-	/// (`0x1F`, any length) or a decimal one with optional leading or trailing point (`.5`, `5.`, no
+	/// (`0x1F`, up to MaxHexDigits) or a decimal one with optional leading or trailing point (`.5`, `5.`, no
 	/// leading zeros), with JSON's exponent. Reported as the JSON number it is.
 	Result<JsonToken, JsonFailure> ReadNumber5()
 	{
@@ -374,6 +383,13 @@ extension JsonReaderCore<TCursor> where TCursor : IInputCursor
 			}
 			if (p == digitsStart)
 				return .Err(NumberError("Expected a hex digit after `0x`", p));
+			if (big)
+			{
+				// Before the conversion, which takes time quadratic in the length
+				Try!(CheckNumberLength(start, p));
+				if (mConfig.MaxHexDigits > 0 && p - digitsStart > mConfig.MaxHexDigits)
+					return .Err(Fail(.ResourceLimitExceeded, scope $"The hexadecimal number ({p - digitsStart} digits) exceeds MaxHexDigits ({mConfig.MaxHexDigits})", start, p - start));
+			}
 			if (negative)
 				mStringBuffer.Append('-');
 			if (big)
@@ -475,8 +491,7 @@ extension JsonReaderCore<TCursor> where TCursor : IInputCursor
 			}
 		}
 		int length = p - start;
-		if (mConfig.MaxNumberLength > 0 && length > mConfig.MaxNumberLength)
-			return .Err(Fail(.ResourceLimitExceeded, scope $"The number ({length} bytes) exceeds MaxNumberLength ({mConfig.MaxNumberLength})", start, length));
+		Try!(CheckNumberLength(start, p));
 		// Something that continues the number's text: a malformed number, not a missing separator
 		if (Avail(p))
 		{

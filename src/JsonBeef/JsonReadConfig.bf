@@ -134,9 +134,13 @@ public struct JsonReadConfig
 	public int MaxInputBytes = 0;
 	/// @brief Maximum length in bytes of a string or member name after unescaping. 0 = unlimited.
 	public int MaxStringBytes = 0;
-	/// @brief Maximum length in bytes of a number token. 0 = unlimited (a JSON5
-	/// hexadecimal number then takes time quadratic in its length: tenths of a second for 200,000 digits).
+	/// @brief Maximum length in bytes of a number token. 0 = unlimited (decimal numbers take time linear in
+	/// their length; for JSON5's hexadecimal ones see MaxHexDigits).
 	public int MaxNumberLength = 0;
+	/// @brief JSON5: maximum number of digits of a hexadecimal number beyond 64 bits. It is reported in
+	/// decimal, which takes time quadratic in its length: half a millisecond at the default, 10 seconds for
+	/// 640,000 digits. 0 = unlimited (bounded by MaxNumberLength).
+	public int MaxHexDigits = 4096;
 	/// @brief JsonDocument: maximum number of values (every array, object, string, number and literal).
 	/// 0 = unlimited. Bounds memory: `[[],[],…]` costs a 40-byte record per two input bytes.
 	public int MaxNodes = 0;

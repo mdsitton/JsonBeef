@@ -1307,6 +1307,37 @@ static class JsonEdgeCaseTests
 		Json5Rejects("0x1G", .InvalidNumber);
 	}
 
+	/// Hexadecimal numbers beyond 64 bits convert to decimal in quadratic time: limited by default, and
+	/// before the conversion.
+	[Test]
+	public static void E140_Json5HexadecimalLimits()
+	{
+		static void Check(StringView text, JsonReadConfig config, StringView expectedLimit)
+		{
+			let doc = scope JsonDocument();
+			switch (doc.Read(text, config))
+			{
+			case .Ok:
+				Test.Assert(expectedLimit.IsEmpty);
+			case .Err(let error):
+				Test.Assert(!expectedLimit.IsEmpty && error.mKind == .ResourceLimitExceeded && error.mMessage.Contains(expectedLimit), error.ToString(.. scope .()));
+				Test.Assert(error.mLine == 1 && error.mColumn == 2);
+			}
+		}
+		let digits = scope String()..Append('f', 4096);
+		var config = JsonReadConfig.Json5;
+		Check(scope $"[0x{digits}]", config, "");
+		Check(scope $"[-0x{digits}]", config, "");
+		Check(scope $"[0x{digits}f]", config, "4097 digits) exceeds MaxHexDigits (4096)");
+		// Leading zeros of a number within 64 bits, and decimal numbers, which are only copied
+		Check(scope $"[0x{scope String()..Append('0', 5000)}1, 1{digits.Length}{scope String()..Append('7', 5000)}]", config, "");
+		config.MaxHexDigits = 0;
+		Check(scope $"[0x{digits}f]", config, "");
+		// (10 seconds if the conversion came first)
+		config.MaxNumberLength = 100;
+		Check(scope $"[0x{scope String()..Append('f', 640000)}]", config, "MaxNumberLength (100)");
+	}
+
 	[Test]
 	public static void E141_Json5DecimalPoints()
 	{
