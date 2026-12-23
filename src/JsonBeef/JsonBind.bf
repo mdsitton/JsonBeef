@@ -97,8 +97,9 @@ public static class JsonBind
 		return error;
 	}
 
-	/// @brief A MissingValue error for the required member `name`, at `offset` (the object's start).
-	/// @param reader The reader.
+	/// @brief A MissingValue error for the required member `name`, at `offset` (the object's start; in a
+	/// stream that has moved past it, at the object's end).
+	/// @param reader The reader, at the object's end.
 	/// @param offset Where the object starts.
 	/// @param name The member's name.
 	/// @return The error.
@@ -108,7 +109,8 @@ public static class JsonBind
 		message.Append("The member \"");
 		AppendShort(message, name);
 		message.Append("\" is required");
-		return reader.MakeError(.MissingValue, message, offset, 1);
+		let error = reader.MakeError(.MissingValue, message, offset, 1);
+		return error.mLine > 0 ? error : reader.MakeError(.MissingValue, message, reader.Offset, 1);
 	}
 
 	/// @brief An UnknownMember error at the current member name (a Strict type).

@@ -41,8 +41,7 @@ namespace JsonBeef;
 ///
 /// Polymorphism: a base class with a Discriminator has its subclasses (the visible [JsonObject] ones)
 /// read and written with that member first: `{"kind": "circle", "r": 2}`, each subclass named by its
-/// TypeName. Reading from a JsonReader needs the discriminator to be the object's first member (JsonWrite
-/// puts it there); reading a document node finds it anywhere.
+/// TypeName. JsonWrite puts the discriminator first; reading finds it anywhere in the object.
 [AttributeUsage(.Class | .Struct)]
 public struct JsonObjectAttribute : Attribute, IComptimeTypeApply
 {

@@ -347,7 +347,8 @@ public static class JsonSerializerCodeGen
 			let number = e.Local("i", .. scope .());
 			code.AppendF("{}{{\n{}int64 {};\n{}if (!JsonBeef.JsonBind.ReadInteger(_rd, int64.MinValue, int64.MaxValue, out {}))\n", indent, inner, number, inner, number);
 			e.ReturnBind(scope $"{inner}\t");
-			code.AppendF("{}{} {} = ({}){};\n{}if (!(", inner, typeName, local, typeName, number, inner);
+			// (A number the enum's own type cannot hold would wrap, into a case perhaps)
+			code.AppendF("{0}{1} {2} = ({1}){3};\n{0}if ((int64){2} != {3} || !(", inner, typeName, local, number);
 			EnumEmit.EmitIsCase(code, spec.mType, local);
 			code.Append("))\n");
 			e.Return(scope $"{inner}\t", scope $"JsonBeef.JsonBind.UnknownNumber(_rd, {Literal.Append(.. scope .(), typeName)})");
@@ -402,8 +403,11 @@ public static class JsonSerializerCodeGen
 			else
 			{
 				let local = e.Local("o", .. scope .());
-				code.AppendF("{}{{\n{}{} {} = .();\n{}if ({}.JsonRead(_rd, _alloc) case .Err(let _oe))\n", indent, inner, typeName, local, inner, local);
+				// (On an error too, so that what it read has an owner)
+				code.AppendF("{0}{{\n{1}{2} {3} = .();\n{1}if ({3}.JsonRead(_rd, _alloc) case .Err(let _oe))\n{1}{{\n", indent, inner, typeName, local);
+				Assign(code, scope $"{inner}\t", assign, local);
 				e.Return(scope $"{inner}\t", "_oe");
+				code.AppendF("{}}}\n", inner);
 				Assign(code, inner, assign, local);
 				code.AppendF("{}}}\n", indent);
 			}
@@ -850,7 +854,7 @@ public static class JsonSerializerCodeGen
 			else
 				code.AppendF("{}Try!(JsonBeef.JsonBind.SetDouble({}, (double){}));\n", indent, node, value);
 		case .String:
-			code.AppendF("{}JsonBeef.JsonBind.SetString({}, {});\n", indent, node, value);
+			code.AppendF("{}Try!(JsonBeef.JsonBind.SetString({}, {}));\n", indent, node, value);
 		case .Enum:
 			let typeName = spec.mType.GetFullName(.. scope .());
 			if (spec.mEnumNumbers)
@@ -901,7 +905,7 @@ public static class JsonSerializerCodeGen
 				indent, value, node, members, entry);
 			let body = scope $"{inner}\t";
 			EmitKeyText(e, body, spec, scope $"{entry}.key", key, false);
-			code.AppendF("{}let {} = {}.Member({});\n", body, child, members, key);
+			code.AppendF("{}let {} = Try!({}.Member({}));\n", body, child, members, key);
 			EmitWriteNodeValue(e, body, spec.mItem, scope $"{entry}.value", child);
 			code.AppendF("{0}\t}}\n{0}\t{1}.Finish();\n{0}}}\n", indent, members);
 		default:

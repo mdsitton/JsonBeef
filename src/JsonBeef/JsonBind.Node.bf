@@ -80,10 +80,12 @@ public class JsonMemberWriter
 
 	/// @brief The value of the member `name`: the existing one (the last of that name), or a new one.
 	/// @param name The member's name.
-	/// @return Its value.
-	public JsonNode Member(StringView name)
+	/// @return Its value, or InvalidUtf8 for a name that is not UTF-8.
+	public Result<JsonNode, JsonWriteError> Member(StringView name)
 	{
-		let node = mObject.Set(name);
+		if (!JsonBind.IsWritable(name))
+			return .Err(JsonWriteError(.InvalidUtf8, "A member name is not well-formed UTF-8"));
+		let node = mObject.SetUnchecked(name);
 		mWritten.Add(node.Id.Value);
 		return node;
 	}
@@ -332,12 +334,26 @@ extension JsonBind
 	}
 
 	/// @brief A string, or `null` for a null String.
-	public static void SetString(JsonNode node, String value)
+	/// @return .Ok, or InvalidUtf8 for text a writer would refuse: it is data, where JsonNode's setters
+	/// treat it as a programming error (the node is left as it was).
+	public static Result<void, JsonWriteError> SetString(JsonNode node, String value)
 	{
 		if (value == null)
 			SetNull(node);
 		else if (!(node.TryGetString(let current) && current == value))
-			node.SetString(value);
+		{
+			if (!IsWritable(value))
+				return .Err(JsonWriteError(.InvalidUtf8, "A string is not well-formed UTF-8"));
+			node.SetStringUnchecked(value);
+		}
+		return .Ok;
+	}
+
+	/// Whether JsonWriter can write `text`: UTF-8, or with unpaired surrogates (InvalidSurrogates.Wtf8), which
+	/// it writes as their escapes.
+	internal static bool IsWritable(StringView text)
+	{
+		return JsonDocument.IsValidText(text) || JsonWriter.AppendEscaped(scope String(), text, .());
 	}
 
 	/// @brief A string (an enum case name).

@@ -110,6 +110,29 @@ class TestOmit
 class TestEnumNumbers
 {
 	public TestColor color;
+	public TestSmall small;
+}
+
+enum TestSmall : uint8
+{
+	None,
+	One
+}
+
+/// A struct that holds a String, freed by the object that has it
+[JsonObject]
+struct TestPerson
+{
+	public String name;
+	public int32 age;
+}
+
+[JsonObject]
+class TestPeople
+{
+	public List<TestPerson> list ~ { if (_ != null) { for (let person in _) delete person.name; delete _; } };
+	public Dictionary<String, TestPerson> map ~ { if (_ != null) { for (let entry in _) { delete entry.key; delete entry.value.name; } delete _; } };
+	public TestPerson? one ~ { if (_.HasValue) delete _.Value.name; };
 }
 
 // Polymorphism
@@ -468,11 +491,67 @@ static class JsonObjectTests
 	{
 		let value = scope TestEnumNumbers();
 		value.color = .DarkBlue;
-		Test.Assert(Write(value, .. scope .()) == "{\"color\":1}");
+		Test.Assert(Write(value, .. scope .()) == "{\"color\":1,\"small\":0}");
 		ExpectOk(JsonSerializer.Read("{\"color\": 0}", value));
 		Test.Assert(value.color == .Red);
 		ExpectError(JsonSerializer.Read("{\"color\": 2}", value), .InvalidValue, "2 is not a value of JsonBeef.Tests.TestColor");
 		ExpectError(JsonSerializer.Read("{\"color\": \"Red\"}", value), .TypeMismatch, "Expected an integer");
+		// Numbers that would wrap into a case of a small enum
+		ExpectOk(JsonSerializer.Read("{\"small\": 1}", value));
+		Test.Assert(value.small == .One);
+		ExpectError(JsonSerializer.Read("{\"small\": 257}", value), .InvalidValue, "257 is not a value of JsonBeef.Tests.TestSmall");
+		ExpectError(JsonSerializer.Read("{\"small\": -255}", value), .InvalidValue, "-255 is not a value of JsonBeef.Tests.TestSmall");
+	}
+
+	/// A struct that fails midway is assigned with what it read, for its owner to free (test-leaks.sh
+	/// finds it otherwise).
+	[Test]
+	public static void Structs_ThatFailMidway()
+	{
+		const String good = "{\"name\": \"a name long enough to be on the heap by itself\", \"age\": 1}";
+		const String bad = "{\"name\": \"another name as long as that, or longer\", \"age\": \"x\"}";
+		let people = scope TestPeople();
+		ExpectError(JsonSerializer.Read(scope $"\{\"list\": [{good}, {bad}]\}", people), .TypeMismatch, "/list/1/age");
+		Test.Assert(people.list.Count == 2 && people.list[0].age == 1 && people.list[1].name.StartsWith("another"));
+		ExpectError(JsonSerializer.Read(scope $"\{\"map\": \{\"a\": {good}, \"b\": {bad}\}\}", people), .TypeMismatch, "/map/b/age");
+		Test.Assert(people.map.Count == 2 && people.map["b"].name.StartsWith("another"));
+		ExpectError(JsonSerializer.Read(scope $"\{\"one\": {bad}\}", people), .TypeMismatch, "/one/age");
+		Test.Assert(people.one.HasValue && people.one.Value.name.StartsWith("another"));
+	}
+
+	/// A required member missing from an object whose start a stream has left behind is located at its end.
+	[Test]
+	public static void Read_MissingMemberFromAStream()
+	{
+		let text = scope String("{\n  \"poolSize\": 1,\n  \"description\": \"")..Append('x', 100)..Append("\"\n}");
+		ExpectError(JsonSerializer.Read(text, scope TestConfig()), .MissingValue, "1:1: The member \"id\" is required");
+		var config = JsonReadConfig();
+		config.StreamBufferBytes = 16;
+		ExpectError(JsonSerializer.Read(scope JsonTestStream(text, 7), scope TestConfig(), config), .MissingValue, "4:1: The member \"id\" is required");
+	}
+
+	/// Text that is not UTF-8 is an error of a write into a document too, not the end of the program.
+	[Test]
+	public static void Node_WriteInvalidText()
+	{
+		let doc = scope JsonDocument();
+		let server = scope TestServer();
+		server.Host = new .("bad \xFF text");
+		Test.Assert(server.JsonWrite(doc.CreateRoot()) case .Err(let error) && error.mKind == .InvalidUtf8);
+		let maps = scope TestMaps();
+		maps.lists = new .();
+		maps.lists.Add(new .("bad \xFF key"), null);
+		Test.Assert(maps.JsonWrite(doc.CreateRoot()) case .Err(let key) && key.mKind == .InvalidUtf8);
+		// Unpaired surrogates a read let through go to a node and back, as they do to text
+		var config = JsonReadConfig();
+		config.InvalidSurrogates = .Wtf8;
+		Test.Assert(doc.Read("{\"Host\": \"\\ud800\", \"Port\": 1}", config) case .Ok);
+		ExpectOk(JsonSerializer.Read(doc.Root, server));
+		Test.Assert(server.Host == "\xED\xA0\x80");
+		let copy = scope JsonDocument();
+		Test.Assert(server.JsonWrite(copy.CreateRoot()) case .Ok);
+		let written = copy.Write(.. scope String(), .());
+		Test.Assert(written == "{\"Host\":\"\\ud800\",\"Port\":1}", written);
 	}
 
 	[Test]
@@ -495,6 +574,10 @@ static class JsonObjectTests
 		Test.Assert(Write(server, .. scope .(), .Pretty) == "{\n  \"Host\": \"h\",\n  \"Port\": 1\n}\n");
 		// RFC 8785: members sorted
 		Test.Assert(Write(server, .. scope .(), .Jcs) == "{\"Host\":\"h\",\"Port\":1}");
+		// ... with nothing after the value, whatever else the options ask for
+		var canonical = JsonWriteOptions.Pretty;
+		canonical.Canonical = true;
+		Test.Assert(Write(server, .. scope .(), canonical) == "{\"Host\":\"h\",\"Port\":1}");
 		let point = TestPoint2() { x = 2, y = 1 };
 		Test.Assert(Write(point, .. scope .()) == "{\"x\":2,\"y\":1}");
 	}

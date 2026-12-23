@@ -209,12 +209,14 @@ public static class JsonSerializer
 	}
 
 	/// For the text written from a node: no depth limit (the document had its own), and the non-finite
-	/// numbers a document read with AllowNonFiniteNumbers may hold.
+	/// numbers and unpaired surrogates a document read with AllowNonFiniteNumbers or
+	/// InvalidSurrogates.Wtf8 may hold.
 	static JsonReadConfig NodeConfig()
 	{
 		var config = JsonReadConfig();
 		config.MaxDepth = 0;
 		config.AllowNonFiniteNumbers = true;
+		config.InvalidSurrogates = .Wtf8;
 		return config;
 	}
 }
