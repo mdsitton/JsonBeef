@@ -141,7 +141,13 @@ public class JsonSequenceReader
 
 	void Start(JsonReadConfig config)
 	{
-		mSourceName.Set(config.SourceName);
+		if (config.SourceName.IsEmpty)
+			mSourceName.Clear();
+		else
+		{
+			let sourceName = scope String(config.SourceName);
+			mSourceName.Set(sourceName);
+		}
 		mConfig = config;
 		mConfig.SourceName = mSourceName;
 		mPending.Clear();

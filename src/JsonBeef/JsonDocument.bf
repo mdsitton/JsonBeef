@@ -417,37 +417,39 @@ public class JsonDocument
 	/// @return .Ok, or the first error (IoError if the file cannot be read); the document is then empty.
 	public Result<void, JsonParseError> ReadFile(StringView path, JsonReadConfig config)
 	{
+		let pathCopy = scope String(path);
 		var config;
 		if (config.SourceName.IsEmpty)
-			config.SourceName = path;
+			config.SourceName = pathCopy;
 		if (config.StreamBufferBytes > 0)
 		{
 			let file = scope FileStream();
-			if (file.Open(path, .Read, .Read) case .Err)
+			if (file.Open(pathCopy, .Read, .Read) case .Err)
 				return FailRead(InputError(.IoError, "Cannot read the file", 0, 0, 0, 0), config);
 			return Read(file, config);
 		}
 		let readerConfig = BeginRead(config);
 		// Straight into the document's memory: the only copy
-		switch (ReadShell.ReadFileInto(path, config.MaxInputBytes, mText))
+		switch (ReadShell.ReadFileInto(pathCopy, config.MaxInputBytes, mText))
 		{
 		case .Ok(let owned):
-			if (IsTooLarge(owned.Length, config))
-				return FailTooLarge(owned.Length, config);
-			return ReadOwned(owned, readerConfig, config);
+			if (IsTooLarge(owned.Length, readerConfig))
+				return FailTooLarge(owned.Length, readerConfig);
+			return ReadOwned(owned, readerConfig, readerConfig);
 		case .Err(let error):
-			return FailRead(error, config);
+			return FailRead(error, readerConfig);
 		}
 	}
 
 	/// Clears the document and returns the read's error, naming the source.
 	Result<void, JsonParseError> FailRead(InputError inputError, JsonReadConfig config)
 	{
+		let sourceName = scope String(config.SourceName);
 		Clear();
-		mSourceName.Set(config.SourceName);
+		mSourceName.Set(sourceName);
 		var error = JsonInput.Error(inputError);
-		if (!config.SourceName.IsEmpty)
-			error.SetSource(config.SourceName);
+		if (!sourceName.IsEmpty)
+			error.SetSource(sourceName);
 		return .Err(error);
 	}
 
@@ -455,8 +457,14 @@ public class JsonDocument
 	/// source name.
 	JsonReadConfig BeginRead(JsonReadConfig config)
 	{
-		Clear();
-		mSourceName.Set(config.SourceName);
+		if (config.SourceName.IsEmpty)
+			Clear();
+		else
+		{
+			let sourceName = scope String(config.SourceName);
+			Clear();
+			mSourceName.Set(sourceName);
+		}
 		mMaxNodes = config.MaxNodes;
 		mMaxDepth = config.MaxDepth;
 		var readerConfig = config;

@@ -235,6 +235,81 @@ static class JsonDocumentTests
 	}
 
 	[Test]
+	public static void Read_RereadWithOwnSourceName()
+	{
+		let doc = scope JsonDocument();
+		Test.Assert(doc.Read("{\"a\": 1}", .() { SourceName = "settings.json" }) case .Ok);
+		Test.Assert(doc.SourceName == "settings.json");
+		// Valid re-read with SourceName viewing doc.SourceName
+		Test.Assert(doc.Read("{\"b\": 2}", .() { MetadataMode = .Positions, SourceName = doc.SourceName }) case .Ok);
+		Test.Assert(doc.SourceName == "settings.json");
+		Test.Assert(doc.Root["b"].GetInt64() == 2);
+		Test.Assert(doc.Root["b"].TryGetSourceRange(let range) && range.mSource == "settings.json");
+		// Stream re-read with SourceName viewing doc.SourceName
+		Test.Assert(doc.Read(scope JsonTestStream("{\"c\": 3}", 2), .() { MetadataMode = .Positions, SourceName = doc.SourceName, StreamBufferBytes = 16 }) case .Ok);
+		Test.Assert(doc.SourceName == "settings.json");
+		Test.Assert(doc.Root["c"].TryGetSourceRange(let streamRange) && streamRange.mSource == "settings.json");
+		// Invalid re-read preserves SourceName in the error and on the document
+		Test.Assert(doc.Read("{", .() { SourceName = doc.SourceName }) case .Err(let error) && error.mSource == "settings.json");
+		Test.Assert(doc.SourceName == "settings.json" && doc.IsEmpty);
+		// Shifted slice of doc.SourceName (overlapping memcpy hazard if not copied first)
+		Test.Assert(doc.Read("{\"d\": 4}", .() { MetadataMode = .Positions, SourceName = doc.SourceName.Substring(3) }) case .Ok);
+		Test.Assert(doc.SourceName == "tings.json");
+		Test.Assert(doc.Root["d"].TryGetSourceRange(let sliceRange) && sliceRange.mSource == "tings.json");
+	}
+
+	[Test]
+	public static void ReadFile_RereadWithOwnSourceName()
+	{
+		let path = scope String();
+		Path.GetTempPath(path);
+		path.Append("jsonbeef-test-reread-source-name.json");
+		Test.Assert(File.WriteAllText(path, "{\"v\": 1}") case .Ok);
+		defer { File.Delete(path).IgnoreError(); }
+
+		let doc = scope JsonDocument();
+		Test.Assert(doc.ReadFile(path) case .Ok);
+		Test.Assert(doc.SourceName == path && doc.Root["v"].GetInt64() == 1);
+
+		// Valid re-read using doc.SourceName as the path
+		Test.Assert(File.WriteAllText(path, "{\"v\": 2}") case .Ok);
+		Test.Assert(doc.ReadFile(doc.SourceName, .() { MetadataMode = .Positions }) case .Ok);
+		Test.Assert(doc.SourceName == path && doc.Root["v"].GetInt64() == 2);
+		Test.Assert(doc.Root["v"].TryGetSourceRange(let range) && range.mSource == path);
+
+		// Valid re-read using doc.SourceName as the path with a different SourceName override
+		Test.Assert(doc.ReadFile(doc.SourceName, .() { SourceName = "custom-long-override-source-name.json" }) case .Ok);
+		Test.Assert(doc.SourceName == "custom-long-override-source-name.json" && doc.Root["v"].GetInt64() == 2);
+		Test.Assert(doc.ReadFile(path) case .Ok && doc.SourceName == path);
+
+		// Parse-error re-read using doc.SourceName as the path
+		Test.Assert(File.WriteAllText(path, "{") case .Ok);
+		Test.Assert(doc.ReadFile(doc.SourceName) case .Err(let parseError) && parseError.mSource == path);
+		Test.Assert(doc.SourceName == path && doc.IsEmpty);
+
+		// Missing-file FailRead using doc.SourceName as the path (memory and stream)
+		Test.Assert(File.Delete(path) case .Ok);
+		Test.Assert(doc.ReadFile(doc.SourceName) case .Err(let missingError) && missingError.mKind == .IoError && missingError.mSource == path);
+		Test.Assert(doc.SourceName == path && doc.IsEmpty);
+		Test.Assert(doc.ReadFile(doc.SourceName, .() { StreamBufferBytes = 16 }) case .Err(let streamMissing) && streamMissing.mKind == .IoError && streamMissing.mSource == path);
+		Test.Assert(doc.SourceName == path && doc.IsEmpty);
+	}
+
+	[Test]
+	public static void SequenceReader_ResetWithOwnSourceName()
+	{
+		let seq = scope JsonSequenceReader(.Lines);
+		seq.Reset("{\"a\": 1}\n", .() { SourceName = "events.ndjson" });
+		Test.Assert(seq.Next() case .Ok(true));
+		seq.Reset("{\n", seq.Reader.Config);
+		Test.Assert(seq.Next() case .Err(let error) && error.mSource == "events.ndjson");
+		var sub = seq.Reader.Config;
+		sub.SourceName = sub.SourceName.Substring(7);
+		seq.Reset("{\n", sub);
+		Test.Assert(seq.Next() case .Err(let subError) && subError.mSource == "ndjson");
+	}
+
+	[Test]
 	public static void Deep_NestingIsIterative()
 	{
 		// Reading, writing and walking 100,000 levels needs no stack

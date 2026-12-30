@@ -232,7 +232,13 @@ public class JsonPushReader
 	/// @param config The dialect, limits and source name (copied).
 	public void Reset(JsonReadConfig config = .())
 	{
-		mSourceName.Set(config.SourceName);
+		if (config.SourceName.IsEmpty)
+			mSourceName.Clear();
+		else
+		{
+			let sourceName = scope String(config.SourceName);
+			mSourceName.Set(sourceName);
+		}
 		var config;
 		config.SourceName = mSourceName;
 		mState.Reset(config);
