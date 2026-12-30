@@ -19,6 +19,12 @@ struct JsonText : ITextPolicy
 	[Inline]
 	public static bool IsPlainWord(uint64 word) => Swar.IsAscii(word);
 
+	/// One test of the four words' high bits (explicit rather than relying on ITextPolicy's default
+	/// method: Beef's comptime VM aborts with "OOB method reference" on inherited default interface
+	/// methods).
+	[Inline]
+	public static bool IsPlainBlock(uint64 a, uint64 b, uint64 c, uint64 d) => ((a | b | c | d) & Swar.High) == 0;
+
 	[Inline]
 	public static bool AllowsAscii(uint8 b) => true;
 

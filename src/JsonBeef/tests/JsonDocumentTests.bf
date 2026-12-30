@@ -511,4 +511,25 @@ static class JsonDocumentTests
 		Test.Assert(kept.Read(text, preserve) case .Ok);
 		Test.Assert(kept.Write(.. scope .()) == text);
 	}
+
+	[Test]
+	public static void TextPolicy_IsPlainBlock()
+	{
+		uint8[32] buf = default;
+		for (int i < 32)
+			buf[i] = (uint8)'a';
+		for (int pos < 32)
+		{
+			uint8 saved = buf[pos];
+			for (int val < 256)
+			{
+				buf[pos] = (uint8)val;
+				uint64[4] words = ?;
+				Internal.MemCpy(&words[0], &buf[0], 32);
+				bool expected = val < 0x80;
+				Test.Assert(JsonText.IsPlainBlock(words[0], words[1], words[2], words[3]) == expected);
+			}
+			buf[pos] = saved;
+		}
+	}
 }
