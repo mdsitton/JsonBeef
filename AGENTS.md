@@ -4,10 +4,10 @@
 
 - This repository is a Beef language project: a JSON (RFC 8259) parser and writer, the sibling of
   TomlBeef (https://github.com/mdsitton/TomlBeef, TOML), KdlBeef (https://github.com/mdsitton/KdlBeef,
-  KDL) and XmlBeef (https://github.com/mdsitton/XmlBeef, XML) by the same author. Much of its design and
-  some of its code come from there; `docs/plan.md` lists what to port.
+  KDL), XmlBeef (https://github.com/mdsitton/XmlBeef, XML) and YamlBeef
+  (https://github.com/mdsitton/YamlBeef, YAML) by the same author.
 - **FormatCore** (https://github.com/mdsitton/FormatCore) is the
-  shared core of the four: input cursors, UTF-8 and SWAR scanning, errors, arenas and node tables,
+  shared core of the five format libraries: input cursors, UTF-8 and SWAR scanning, errors, arenas and node tables,
   numbers, the typed-mapping driver, test and benchmark tooling. JsonBeef depends on it (the library's
   `BeefProj.toml` by Git, `Version = "0.1"`: BeefBuild fetches the highest matching tag and pins it in
   the workspace's `BeefSpace_Lock.toml`; a FormatCore change reaches JsonBeef as a new `v0.1.x` tag,
@@ -24,20 +24,17 @@
 - `tests/suites/` (JSON test suites and corpora, fetched by `tests/fetch-suites.sh`) and
   `bench/compare/deps/` (other implementations, fetched by `bench/compare/fetch.sh`) are external,
   pinned, git-ignored reference material; do not edit them.
-- Start with `docs/plan.md` (the implementation plan and handoff), `docs/spec-reference.md` (the JSON
-  rules, common extensions and edge cases), `docs/implementation-survey.md` (what other
-  implementations do), `docs/test-suites.md` (the conformance suites and how to run them) and
-  `docs/status.md` (current state, verification baseline, open items). Keep `status.md` current:
-  remove finished items and update the baseline when test counts change. Durable design notes go in
-  `docs/architecture.md` once the implementation has a design worth recording; `docs/plan.md` is the
-  starting plan and is updated as phases complete, not duplicated.
+- Start with `docs/architecture.md` (how JsonBeef works), `docs/status.md` (current state,
+  verification baseline, open items), `docs/spec-reference.md` (the JSON rules, common extensions and
+  edge cases), `docs/test-suites.md` (the conformance suites and how to run them) and
+  `docs/implementation-survey.md` (what other implementations do). Keep `status.md` current: remove
+  finished items and update the baseline when test counts change.
 
 ## Critical rules
 
-The shared rules (editing, reverting, commits, Windows, benchmarks) are in the FormatCore block below.
+The shared rules (reverting, commits, Windows, benchmarks) are in the FormatCore block below.
 
-- **Verify Beef source/project changes.** After modifying `.bf`, `BeefProj.toml`, or workspace files, run the tests in **both** Debug and Release: `beefbuild -test` and `beefbuild -test -config=TestRelease`. Debug catches runtime-check and allocator issues; Release catches optimizer-dependent bugs. Also run the conformance-suite, number, round-trip, corpus, lines and fuzz scripts against both binaries (`BIN=./build/Release_Linux64/JsonTester/JsonTester` for Release), `bash ./test-codegen.sh`, `bash ./test-leaks.sh`, the vendored-copy check (FormatCore's `tools/sync.sh <this repository> --check`, from a FormatCore checkout), and the Windows tests (`bash ./win-test.sh`) before committing; `beefbuild -test` does not rebuild `JsonTester`, so run `beefbuild` (and `beefbuild -config=Release`) first. A change to the reader, the document or the writer is compared with `bash bench/instructions.sh` before and after. Report results. For docs-only edits, no build is required. If verification cannot be run, say why.
-- **Disk space is tight**: check `df -h ~` before large builds or downloads.
+- **Verify Beef source/project changes.** After modifying `.bf`, `BeefProj.toml`, or workspace files, run the tests in **both** Debug and Release: `beefbuild -test` and `beefbuild -test -config=TestRelease`. Debug catches runtime-check and allocator issues; Release catches optimizer-dependent bugs. Also run the conformance-suite, number, round-trip, corpus, lines, patch and fuzz scripts against both binaries (`BIN=./build/Release_Linux64/JsonTester/JsonTester` for Release), `bash ./test-codegen.sh`, `bash ./test-leaks.sh`, the vendored-copy check (FormatCore's `tools/sync.sh <this repository> --check`, from a FormatCore checkout), and the Windows tests (`bash ./win-test.sh`) before committing; `beefbuild -test` does not rebuild `JsonTester`, so run `beefbuild` (and `beefbuild -config=Release`) first. A change to the reader, the document or the writer is compared with `bash bench/instructions.sh` before and after. Report results. For docs-only edits, no build is required. If verification cannot be run, say why.
 
 <!-- FormatCore:agents-common begin -->
 ## Shared rules (FormatCore)
@@ -46,14 +43,9 @@ This block is FormatCore's `docs/agents-common.md`, written into each repository
 `tools/sync.sh` between the `FormatCore:agents-common` markers: change it in FormatCore, then sync
 (`bash <FormatCore>/tools/sync.sh <repo>`); `--check` fails when a copy drifted.
 
-- **Do not use scripts or bash commands to edit code.** Use the provided `edit` or `write` tools directly. Violating this will result in a work stoppage.
-- **Always use `edit` for changes to existing files**, never `write` unless creating a new file or doing a complete rewrite.
-- **When using `edit` with multiple changes** in the same file, merge nearby changes into a single edit call with multiple entries in the `edits` array.
-- **Do not include large unchanged regions** in `edits[].oldText`. Keep it as small as possible while still being unique.
 - **NEVER REVERT CODE USING GIT OR ANY VERSION CONTROL.** Do not use `git checkout`, `git revert`, `git reset`, or any similar command that discards or rolls back code changes. This destroys work and context. If you think a revert is needed, **end your turn and ask for explicit permission first.**
 - **Never add `Co-Authored-By` or any other attribution trailer to commit messages.**
 - **Use US English spellings** in code, comments and documentation (neighbor, color, behavior).
-- **Commit as Matthew Sitton <matthewsitton@gmail.com>**: `git -c user.name="Matthew Sitton" -c user.email="matthewsitton@gmail.com" commit ...` (the global git identity can differ).
 - **Windows is verified**, not deferred: the `[Test]`s run under the Proton-hosted Windows Beef
   (a `beefbuild-win` wrapper on the PATH, or `BEEFBUILD_WIN`) in Test and TestRelease (`bash ./win-test.sh`)
   before committing.
@@ -212,9 +204,9 @@ Frame #0 is the crash point. Mangled names map to files (`bf::JsonBeef::JsonRead
   with extensions (JSONC, JSON5, JSON Lines) and edge cases in `docs/spec-reference.md`
 - FormatCore (the shared core): https://github.com/mdsitton/FormatCore, its `docs/architecture.md`
   and `docs/migration.md`
-- KdlBeef and XmlBeef (pull reader under a document, ID-based nodes, comptime typed mapping):
-  https://github.com/mdsitton/KdlBeef, https://github.com/mdsitton/XmlBeef; TomlBeef:
-  https://github.com/mdsitton/TomlBeef
+- KdlBeef, XmlBeef, TomlBeef and YamlBeef (pull reader under a document, ID-based nodes, comptime
+  typed mapping): https://github.com/mdsitton/KdlBeef, https://github.com/mdsitton/XmlBeef,
+  https://github.com/mdsitton/TomlBeef, https://github.com/mdsitton/YamlBeef
 - Official Beef documentation: https://www.beeflang.org/docs/; docs source
   https://github.com/beefytech/Beef_website
 - Beef language and tool source: https://github.com/beefytech/Beef

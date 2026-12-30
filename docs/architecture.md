@@ -1,8 +1,8 @@
 # JsonBeef Architecture
 
-How JsonBeef works today and why. It is not a task list: open work is in [status.md](status.md), the
-phases still to come in [plan.md](plan.md), the JSON rules in [spec-reference.md](spec-reference.md),
-the suites in [test-suites.md](test-suites.md). Code conventions and Beef gotchas are in `AGENTS.md`.
+How JsonBeef works today and why. It is not a task list: open work is in [status.md](status.md),
+the JSON rules in [spec-reference.md](spec-reference.md), the suites in
+[test-suites.md](test-suites.md). Code conventions and Beef gotchas are in `AGENTS.md`.
 
 ## 1. Overview
 
@@ -23,7 +23,7 @@ the suites in [test-suites.md](test-suites.md). Code conventions and Beef gotcha
   conversion to double reports `NumberOutOfRange`.
 - **Few allocations.** Token strings are views of the input; only strings with escapes are decoded,
   into one reusable buffer.
-- **Built on FormatCore** (https://github.com/mdsitton/FormatCore, the shared core of the author's four format
+- **Built on FormatCore** (https://github.com/mdsitton/FormatCore, the shared core of the author's five format
   libraries; most of its input, number and mapping designs came from here). JsonBeef uses its cursors
   (`ByteCursor`/`BufferedStreamCursor<JsonText>`, `LineCounter`, `InputStart`), SWAR, UTF-8 and hex
   helpers, the error carrier (`JsonParseError` and `JsonDiagnostic` are typealiases of
@@ -76,7 +76,7 @@ writers), `JsonCollectTests`, `JsonPreserveTests`, `JsonObjectTests`, `JsonOnDem
 `JsonTester/src/` (`Program.bf`, `Canonical.bf`, `Numbers.bf`, `TrickleStream.bf`, `Push.bf`,
 `Bench.bf`, `Fuzz.bf`, `Mutate.bf`);
 the scripts are `test-json-suite.sh`, `test-json-corpus.sh`, `test-json-numbers.sh`,
-`test-json-fuzz.sh`, `test-roundtrip.sh`, `test-json-lines.sh` and `test-leaks.sh`, and
+`test-json-fuzz.sh`, `test-roundtrip.sh`, `test-json-lines.sh`, `test-json-patch.sh` and `test-leaks.sh`, and
 `tests/tools/json-canonical.py` (with `json5-canonical.py` for JSON5) is the independent oracle of the
 canonical form.
 
@@ -87,7 +87,7 @@ canonical form.
 `JsonInputStart.Check` runs first, on the first four bytes: a UTF-16 or UTF-32 byte order mark, or the
 zero bytes of ASCII characters in 16- or 32-bit units (RFC 4627 §3's patterns, checked on four bytes
 so that `[`, NUL, `]` stays a syntax error), is `UnsupportedEncoding` (RFC 8259 §8.1: transcode first);
-one UTF-8 BOM is skipped unless `AllowBom` is off (`plan.md` §9 item 2). UTF-8 well-formedness
+one UTF-8 BOM is skipped unless `AllowBom` is off. UTF-8 well-formedness
 (Unicode §3.9 table 3-7: overlongs, encoded surrogates and code points above U+10FFFF are errors) is
 checked where non-ASCII bytes can be: inside strings, by the string scan (see Fast paths). Anywhere
 else a non-ASCII byte is a syntax error, reported as `InvalidUtf8` when it is ill-formed. Every code
@@ -115,8 +115,7 @@ base on the current line); LF, CR and CRLF are one newline each.
 `,`, a member's value after `:`), `ArrayStart` (an element or `]`), `ObjectStart` (a name or `}`),
 `Name` (a name after `,`), `Colon` (`:` after a name, then the value), `AfterValue` (`,` or the
 container's end, or at depth 0 the end of the input). The open containers are a bit stack (1 =
-object), so nesting costs a bit per level and no recursion: `MaxDepth` (default 1024, `plan.md` §9
-item 2) is a limit of the configuration, not of the stack, and `MaxDepth = 0` reads 100,000 levels.
+object), so nesting costs a bit per level and no recursion: `MaxDepth` (default 1024) is a limit of the configuration, not of the stack, and `MaxDepth = 0` reads 100,000 levels.
 The value after the root is checked by the call that returns `EndOfDocument`; content after it is an
 `InvalidStructure` error. Errors are sticky (`IsStopped`); internal methods return
 `Result<T, JsonFailure>` with an empty error type and `Fail` records the real error (KdlBeef's measured
@@ -293,7 +292,7 @@ one store per string (`mStringStart`).
   so far is copied into the reader's buffer and the rest is decoded there: the eight one-character
   escapes, `\uXXXX` (hex in either case) and surrogate pairs, which must be a high `\uD800`–`\uDBFF`
   immediately followed by an escaped low one; a lone or inverted surrogate is an `InvalidSurrogate`
-  error (`plan.md` §9 item 5) unless `InvalidSurrogates` says otherwise (see below). `RawValue` is the text between the quotes as written, `StringValue` the
+  error unless `InvalidSurrogates` says otherwise (see below). `RawValue` is the text between the quotes as written, `StringValue` the
   decoded text (it may hold NUL), `ValueIsEscaped` tells them apart. `MaxStringBytes` bounds the
   decoded length.
 
@@ -305,12 +304,12 @@ one store per string (`mStringStart`).
   excess power stays exact) does one exact multiply or divide; everything else goes to corlib's
   fast_float (`double.[Friend]Parse` on the unsigned text, skipping corlib's string compares and culture
   lookup), which is correctly rounded for any length. Overflow gives ±∞ there, which `TryGetDouble`
-  reports as failure and `GetDouble` as a located `NumberOutOfRange` error (`plan.md` §9 item 3).
+  reports as failure and `GetDouble` as a located `NumberOutOfRange` error.
   `ParseFloat` parses binary32 directly (through a double it rounds twice: `7.038531e-26`).
 - **To text** (`JsonNumber.AppendDouble`): the shortest round-trip digits come from corlib's zmij
   (`double.[Friend]ToString_RoundTripFast`) and are re-laid out: `EcmaScript` is `Number::toString`
   (RFC 8785, the canonical form: `1e+21`, `0.000001`, `1e-7`, negative zero `0`); `Plain` (the writers'
-  default, `plan.md` §9 open item 1, proposal taken) keeps a float visibly a float: the same choice of
+  default) keeps a float visibly a float: the same choice of
   fixed or exponential notation, but `.0` on integral values, `-0.0` for negative zero and no `+` in
   the exponent (`1.0`, `100.0`, `1e21`), which reproduces all 27 nativejson round-trip files.
   `AppendCanonical` is ECMAScript with negative zero `-0` (the canonical form of test-suites.md §9.2).

@@ -20,6 +20,7 @@ Fetch everything with `tests/fetch-suites.sh` (into the git-ignored `tests/suite
 | `json5-tests/` | json5/json5-tests (114 cases) | commit `ceb24d40…` (2026-02-20) | 0.7 MB |
 | `jsonc-parser/` | microsoft/node-jsonc-parser `src/test/` + scanner/parser sources | commit `164a8e9e…` (2026-09-29) | 0.3 MB |
 | `json-canonicalization/` | cyberphone/json-canonicalization `testdata/` (RFC 8785 vectors) | commit `19d51d7f…` (2024-12-13) | 0.3 MB |
+| `json-patch-tests/` | json-patch/json-patch-tests (`tests.json`, `spec_tests.json`, 108 enabled RFC 6902 cases) | commit `2a928f90…` (2025-02-21) | 25 KB |
 | `es6-numbers/` | First 100,000 lines of the RFC 8785 number file (`ES6_LINES=1000000` for 1M) | published prefix SHA-256 `22776e6d…` | 3.9 MB |
 | `parse-number-fxx/` | nigeltao/parse-number-fxx-test-data `data/*.txt`, 10 files, 1,414,285 lines (`FXX_FULL=1` adds 3,885,708 more, 198 MB) | commit `55d79b18…`, per-file SHA-256 | 75 MB |
 
@@ -457,6 +458,14 @@ newline) and `outhex/<name>.txt` (the expected UTF-8 bytes in hex):
 file (section 3.2) and the spec §16 JCS cases this covers RFC 8785. The repository's
 `testdata/numgen.go`/`numgen.js` regenerate the number file. Other implementations listed in RFC 8785
 Appendix G (Java, Go, .NET, Python, JavaScript) are in the same repository but not fetched.
+
+### 5.1 RFC 6902 JSON Patch test suite (`json-patch-tests`)
+
+<https://github.com/json-patch/json-patch-tests> (Apache-2.0): `spec_tests.json` (16 enabled, 1
+disabled) and `tests.json` (92 enabled, 3 disabled) — 108 enabled RFC 6902 test records in all. Each
+record gives `doc`, `patch`, and either `expected` (value equality regardless of object member order)
+or `error` (must fail cleanly). `bash ./test-json-patch.sh` runs all 108 enabled records through
+`JsonTester -patch`.
 
 ---
 

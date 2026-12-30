@@ -948,6 +948,7 @@ bash ./test-json-suite.sh                     # JSONTestSuite, JSON_checker, nat
 bash ./test-json-corpus.sh                    # real-world corpus + JSON Pointer / on-demand checks
 bash ./test-json-numbers.sh                   # parse-number-fxx (1.4M) + ES6 (100k) number vectors
 bash ./test-json-lines.sh                     # JSON Lines, concatenated, and RFC 7464 sequences
+bash ./test-json-patch.sh                     # RFC 6902 JSON Patch test suite (108 enabled cases)
 bash ./test-roundtrip.sh                      # PreserveStyle byte-exact round trips and random edits
 ```
 
@@ -962,9 +963,8 @@ bash ./test-roundtrip.sh                      # PreserveStyle byte-exact round t
 
 ## Documentation
 
-The plan, requirements, design and research are in `docs/`:
+Design, specification notes, and test-suite references are in `docs/`:
 
-- [`docs/plan.md`](docs/plan.md) — requirements, design, phases, open questions
 - [`docs/architecture.md`](docs/architecture.md) — how the implementation works
 - [`docs/status.md`](docs/status.md) — verification baseline, feature status, open items
 - [`docs/spec-reference.md`](docs/spec-reference.md) — RFC 8259 and the extensions, rule by rule, with edge cases
