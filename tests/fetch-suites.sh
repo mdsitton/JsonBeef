@@ -13,6 +13,7 @@
 #   tests/suites/json5-tests/       json5/json5-tests (JSON5 accept/reject cases).
 #   tests/suites/jsonc-parser/      microsoft/node-jsonc-parser src/test/ (cases to port by hand).
 #   tests/suites/json-canonicalization/  cyberphone/json-canonicalization testdata/ (RFC 8785 vectors).
+#   tests/suites/json-patch-tests/  json-patch/json-patch-tests (RFC 6902 tests.json and spec_tests.json).
 #   tests/suites/es6-numbers/       First $ES6_LINES lines of the RFC 8785 number test file
 #                                   (es6testfile100m.txt.gz), fetched with a ranged download.
 #   tests/suites/parse-number-fxx/  nigeltao/parse-number-fxx-test-data data/*.txt. The four
@@ -44,6 +45,9 @@ JSONC_COMMIT="164a8e9eb137449adfe95ef906de7cb1fa757265"          # 2026-09-29
 
 JCS_REPO="https://github.com/cyberphone/json-canonicalization.git"
 JCS_COMMIT="19d51d7fe467d4706a3ff08adf8a748f29fc21e0"            # 2024-12-13
+
+JSON_PATCH_REPO="https://github.com/json-patch/json-patch-tests.git"
+JSON_PATCH_COMMIT="2a928f9044aad35c74e2788d498bcf2c6b91adea"     # 2025-02-21
 
 JSON_CHECKER_URL="https://www.json.org/JSON_checker/test.zip"
 JSON_CHECKER_SHA256="5abaf51d15cd19beb36db16a659bc4fe298c5e5f870f5ae0d6831ea2eb7c02c0"   # 5721 bytes
@@ -169,6 +173,9 @@ sparse_checkout jsonc-parser "$JSONC_REPO" "$JSONC_COMMIT" \
 # json-canonicalization: RFC 8785 input/output vectors.
 sparse_checkout json-canonicalization "$JCS_REPO" "$JCS_COMMIT" \
 	'/LICENSE' '/README.md' '/testdata/'
+
+# json-patch-tests: RFC 6902 test vectors (tests.json and spec_tests.json).
+sparse_checkout json-patch-tests "$JSON_PATCH_REPO" "$JSON_PATCH_COMMIT" '/*'
 
 # JSON_checker (json.org): 3 pass and 33 fail documents.
 DIR="$SUITES/JSON_checker"
